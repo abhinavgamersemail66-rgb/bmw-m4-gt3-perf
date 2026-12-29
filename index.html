@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>BMW M4 GT3 EVO // Liquid Glass Performance Lab</title>
+<style>
+  :root {
+    --bg: #030509;
+    --glass: rgba(14, 20, 32, 0.42);
+    --glass-strong: rgba(12, 18, 30, 0.64);
+    --glass-hi: rgba(255, 255, 255, 0.14);
+    --glass-border: rgba(255, 255, 255, 0.16);
+    --glass-border-soft: rgba(255, 255, 255, 0.08);
+    --text: #F5F8FD;
+    --muted: #93A3B8;
+    --cyan: #00A1E4;
+    --blue: #1C69D4;
+    --red: #E22718;
+    --green: #22C55E;
+    --accent: #00A1E4;
+    --accent-2: #1C69D4;
+    --accent-3: #E22718;
+    --glow-a: rgba(0, 161, 228, 0.30);
+    --glow-b: rgba(226, 39, 24, 0.22);
+    --car-filter: contrast(1.08) saturate(1.12) brightness(1.02);
+    --mono: ui-monospace, SFMono-Regular, "Roboto Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html {
+    scroll-behavior: smooth;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow-x: hidden;
+  }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse 90% 55% at 50% -12%, var(--glow-a), transparent 64%),
+      radial-gradient(ellipse 65% 50% at 92% 38%, var(--glow-b), transparent 64%),
+      radial-gradient(ellipse 55% 45% at 10% 78%, rgba(28, 105, 212, 0.16), transparent 65%),
+      var(--bg);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.8s var(--ease);
+  }
+
+  /* Volumetric floating light orbs behind glass */
+  .orb {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(120px);
+    pointer-events: none;
+    z-index: 0;
+    transition: background 0.9s var(--ease);
+  }
+  .orb-a { width: min(58vw, 560px); height: min(58vw, 560px); top: -120px; left: -100px; background: var(--glow-a); animation: floatA 18s ease-in-out infinite alternate; }
+  .orb-b { width: min(50vw, 500px); height: min(50vw, 500px); bottom: 4%; right: -120px; background: var(--glow-b); animation: floatB 22s ease-in-out infinite alternate; }
+  @keyframes floatA { from { transform: translate(0,0) scale(1); } to { transform: translate(70px, 60px) scale(1.14); } }
+  @keyframes floatB { from { transform: translate(0,0) scale(1); } to { transform: translate(-60px, -45px) scale(1.1); } }
+
+  /* Full-bleed wind-tunnel canvas */
+  #wind {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.82;
+  }
+
+  /* Liquid glass surface primitive */
+  .glass {
+    position: relative;
+    background: linear-gradient(145deg, rgba(255,255,255,0.085) 0%, var(--glass) 48%, rgba(8,12,20,0.56) 100%);
+    backdrop-filter: blur(28px) saturate(165%);
+    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    border: 1px solid var(--glass-border);
+    border-radius: 24px;
+    box-shadow:
+      0 26px 65px rgba(0, 0, 0, 0.58),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+    overflow: hidden;
+    transform-style: preserve-3d;
+    transition: border-color 0.35s ease, transform 0.2s ease-out, box-shadow 0.35s ease;
+  }
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(125deg, rgba(255,255,255,0.12) 0%, transparent 32%, transparent 68%, rgba(255,255,255,0.04) 100%);
+  }
+  .glass:hover { border-color: rgba(255,255,255,0.28); }
+
+  /* Floating pill nav */
+  .nav-wrap {
+    position: fixed;
+    top: 14px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    padding: 0 14px;
+    z-index: 50;
+  }
+  nav {
+    width: 100%;
+    max-width: 920px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px 9px 18px;
+    border-radius: 999px;
+    background: rgba(10, 15, 26, 0.52);
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.22);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; white-space: nowrap; }
+  .m-bars { display: inline-flex; height: 14px; gap: 2.5px; transform: skewX(-18deg); }
+  .m-bars span { width: 4px; border-radius: 1px; }
+  .m-bars span:nth-child(1) { background: var(--cyan); }
+  .m-bars span:nth-child(2) { background: var(--blue); }
+  .m-bars span:nth-child(3) { background: var(--red); }
+  .nav-links { display: flex; gap: 4px; }
+  .nav-links a {
+    color: var(--muted); text-decoration: none; font-size: 11.5px; font-weight: 600;
+    letter-spacing: 0.06em; padding: 6px 12px; border-radius: 999px; transition: all 0.25s ease;
+  }
+  .nav-links a:hover { color: #fff; background: rgba(255,255,255,0.1); }
+  .pill-live {
+    display: inline-flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.12em; padding: 5px 11px; border-radius: 999px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); animation: pulse 1.8s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.35;} }
+
+  main {
+    position: relative;
+    z-index: 2;
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 18px 80px;
+  }
+
+  /* Hero */
+  .hero {
+    min-height: 100svh;
+    padding: 98px 0 36px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 20px;
+  }
+  .eyebrow {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase;
+    color: var(--accent); display: inline-flex; align-items: center; gap: 10px;
+    animation: rise 0.7s var(--ease) both;
+  }
+  .eyebrow::before { content: ""; width: 26px; height: 1.5px; background: linear-gradient(90deg, var(--accent), var(--accent-3)); }
+  .hero-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  h1.hero-title {
+    font-size: clamp(3.3rem, 11vw, 8.2rem); line-height: 0.88; font-weight: 880; letter-spacing: -0.045em;
+    background: linear-gradient(125deg, #FFFFFF 0%, #D9E8F8 36%, var(--accent) 70%, #FFFFFF 100%);
+    background-size: 220% auto;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: rise 0.85s 0.06s var(--ease) both, sheen 9s linear infinite;
+  }
+  @keyframes sheen { to { background-position: 220% center; } }
+  .hero-copy { max-width: 390px; color: var(--muted); font-size: clamp(0.92rem, 1.5vw, 1.03rem); line-height: 1.58; animation: rise 0.85s 0.14s var(--ease) both; }
+
+  .stage {
+    position: relative;
+    border-radius: 30px;
+    overflow: hidden;
+    padding: 0;
+    animation: rise 0.95s 0.2s var(--ease) both;
+  }
+  .stage-img-wrap { position: relative; aspect-ratio: 16 / 9; width: 100%; overflow: hidden; }
+  .stage-img {
+    width: 100%; height: 100%; object-fit: cover; object-position: center 54%; display: block;
+    filter: var(--car-filter);
+    transition: filter 0.7s var(--ease), transform 0.6s var(--ease);
+    animation: levitate 8s ease-in-out infinite;
+  }
+  @keyframes levitate { 0%,100%{transform:scale(1.03) translateY(0);} 50%{transform:scale(1.05) translateY(-6px);} }
+  .stage-img-wrap::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(ellipse 75% 42% at 50% 100%, var(--glow-a), transparent 72%),
+      linear-gradient(180deg, rgba(3,5,9,0.12) 0%, transparent 32%, rgba(3,5,9,0.78) 100%);
+  }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: -34px;
+    padding: 0 18px;
+    position: relative;
+    z-index: 4;
+    animation: rise 0.95s 0.3s var(--ease) both;
+  }
+  .kpi {
+    padding: 15px 16px;
+    border-radius: 20px;
+  }
+  .k-label { font-family: var(--mono); font-size: 9.8px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+  .k-val { font-size: clamp(1.25rem, 2.5vw, 1.78rem); font-weight: 800; letter-spacing: -0.025em; margin-top: 5px; font-variant-numeric: tabular-nums; }
+  .k-val span { font-size: 0.68em; color: var(--accent); margin-left: 3px; font-weight: 650; }
+
+  /* Sections */
+  section.block { margin-top: 72px; }
+  .reveal { opacity: 0; transform: translateY(26px); transition: opacity 0.72s var(--ease), transform 0.72s var(--ease); }
+  .reveal.in { opacity: 1; transform: translateY(0); }
+  .sec-tag { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent); }
+  h2.sec-title { font-size: clamp(1.8rem, 4.2vw, 2.9rem); font-weight: 800; letter-spacing: -0.03em; margin-top: 4px; }
+  .sec-desc { color: var(--muted); font-size: 0.93rem; max-width: 480px; line-height: 1.55; margin-top: 6px; }
+
+  /* Drive Mode + Livery */
+  .pill-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 20px; }
+  .choice-card {
+    cursor: pointer; text-align: left; color: var(--text); font-family: inherit;
+    padding: 15px 16px; border-radius: 20px;
+  }
+  .choice-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), 0 18px 42px var(--glow-a), inset 0 1px 0 rgba(255,255,255,0.28);
+  }
+  .swatch { height: 7px; border-radius: 999px; margin-bottom: 11px; }
+  .c-title { font-weight: 720; font-size: 0.92rem; }
+  .c-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+  /* Performance Telemetry Lab */
+  .perf-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; margin-top: 20px; }
+  .pad { padding: 24px; }
+  .slider-row { margin-top: 16px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 0.86rem; font-weight: 600; margin-bottom: 8px; }
+  .slider-head .r { font-family: var(--mono); color: var(--accent); }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px;
+    background: rgba(255,255,255,0.14); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 20px; height: 20px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--accent); box-shadow: 0 0 18px var(--accent);
+  }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .btn {
+    cursor: pointer; font-family: var(--sans); font-size: 12px; font-weight: 680; letter-spacing: 0.06em;
+    padding: 11px 18px; border-radius: 999px; color: var(--text);
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2);
+    backdrop-filter: blur(18px); transition: all 0.25s var(--ease);
+  }
+  .btn-primary {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--accent-2), var(--accent));
+    box-shadow: 0 10px 28px var(--glow-a);
+  }
+  .btn:hover { transform: translateY(-2px); filter: brightness(1.12); }
+
+  .metrics-2x2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 20px; }
+  .mini-glass {
+    padding: 14px; border-radius: 16px;
+    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.1);
+  }
+  .mini-glass .k-val { font-size: 1.4rem; }
+
+  /* Gauge Cluster */
+  .cluster { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 100%; }
+  .leds { display: flex; gap: 7px; }
+  .led { width: 16px; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); transition: 0.08s; }
+  .led.g.on { background: #22C55E; box-shadow: 0 0 12px #22C55E; }
+  .led.y.on { background: #FACC15; box-shadow: 0 0 12px #FACC15; }
+  .led.r.on { background: #EF4444; box-shadow: 0 0 14px #EF4444; }
+  .led.r.flash { animation: flash 0.16s steps(2) infinite; }
+  @keyframes flash { 50% { opacity: 0.2; } }
+
+  .gauge-row { display: flex; align-items: center; justify-content: center; gap: 16px; width: 100%; flex-wrap: wrap; }
+  .tacho { width: min(260px, 100%); filter: drop-shadow(0 0 28px var(--glow-a)); }
+  .gforce {
+    width: 112px; height: 112px; border-radius: 50%; position: relative;
+    background: radial-gradient(circle, rgba(255,255,255,0.06), rgba(4,6,12,0.65));
+    border: 1px solid rgba(255,255,255,0.18);
+  }
+  .gforce::before, .gforce::after { content: ""; position: absolute; background: rgba(255,255,255,0.1); }
+  .gforce::before { left: 50%; top: 10px; bottom: 10px; width: 1px; }
+  .gforce::after { top: 50%; left: 10px; right: 10px; height: 1px; }
+  .g-dot {
+    width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 14px var(--accent); position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%); transition: transform 0.16s ease-out;
+  }
+  .g-label { position: absolute; bottom: -20px; left: 0; right: 0; text-align: center; font-family: var(--mono); font-size: 9.5px; color: var(--muted); letter-spacing: 0.14em; }
+  .gear-chip {
+    font-family: var(--mono); font-size: 12.5px; letter-spacing: 0.14em;
+    padding: 8px 20px; border-radius: 999px; background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.2);
+  }
+  .gear-chip strong { color: var(--accent); font-size: 16px; margin-left: 8px; }
+
+  /* Engineering Deck */
+  .tabs {
+    display: inline-flex; flex-wrap: wrap; gap: 6px; padding: 6px; border-radius: 999px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(18px); margin: 18px 0 18px;
+  }
+  .tab {
+    cursor: pointer; border: 0; background: transparent; color: var(--muted);
+    font-family: var(--sans); font-size: 12px; font-weight: 650; padding: 9px 16px; border-radius: 999px;
+    transition: all 0.25s ease;
+  }
+  .tab.active { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #fff; box-shadow: 0 8px 22px var(--glow-a); }
+  .eng-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
+  .eng-media { position: relative; min-height: 310px; display: flex; align-items: flex-end; }
+  .eng-media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.4s ease; }
+  .eng-media::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 34%, rgba(3,5,9,0.92) 100%); pointer-events: none; }
+  .eng-cap { position: relative; z-index: 2; padding: 24px; }
+  .eng-cap h3 { font-size: 1.45rem; margin-top: 5px; }
+  .eng-cap p { color: #C5D1E0; font-size: 0.89rem; line-height: 1.5; margin-top: 6px; }
+  .spec-list { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; padding: 24px; }
+  .spec-meta { display: flex; justify-content: space-between; font-size: 0.86rem; margin-bottom: 7px; }
+  .spec-meta .v { font-family: var(--mono); font-weight: 700; }
+  .track { height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .fill { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent-2), var(--accent), var(--accent-3)); transition: width 0.7s var(--ease); }
+
+  footer {
+    position: relative; z-index: 2; max-width: 1180px; margin: 20px auto 0;
+    padding: 24px 18px 44px; border-top: 1px solid rgba(255,255,255,0.1);
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+    color: var(--muted); font-family: var(--mono); font-size: 11px;
+  }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+  @media (max-width: 860px) {
+    .nav-links { display: none; }
+    .kpi-row { grid-template-columns: repeat(2, 1fr); margin-top: 12px; padding: 0; }
+    .pill-grid { grid-template-columns: repeat(2, 1fr); }
+    .perf-grid, .eng-grid { grid-template-columns: 1fr; }
+    .eng-media { min-height: 240px; }
+  }
+</style>
+</head>
+<body>
+  <div class="orb orb-a"></div>
+  <div class="orb orb-b"></div>
+  <canvas id="wind"></canvas>
+
+  <div class="nav-wrap">
+    <nav>
+      <div class="brand">
+        <span class="m-bars"><span></span><span></span><span></span></span>
+        <span>M4 GT3 EVO</span>
+      </div>
+      <div class="nav-links">
+        <a href="#modes">Modes</a>
+        <a href="#telemetry">Performance</a>
+        <a href="#engineering">Engineering</a>
+      </div>
+      <div class="pill-live"><span class="dot"></span><span id="navMode">QUALY</span></div>
+    </nav>
+  </div>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow">BMW M Motorsport &bull; Glass Performance Lab</div>
+      <div class="hero-top">
+        <h1 class="hero-title">M4 GT3</h1>
+        <p class="hero-copy">
+          Endurance-bred twin-turbo straight-six. Active aero telemetry, real-time liquid-glass HUD, and track-calibrated drive profiles.
+        </p>
+      </div>
+
+      <div class="glass stage tilt">
+        <div class="stage-img-wrap">
+          <img class="stage-img" id="heroImg" src="assets/hero_side.jpg" alt="BMW M4 GT3 EVO dark studio profile" />
+        </div>
+      </div>
+
+      <div class="kpi-row">
+        <div class="glass kpi"><div class="k-label">Output</div><div class="k-val" id="kpiHp">590<span>HP</span></div></div>
+        <div class="glass kpi"><div class="k-label">Boost</div><div class="k-val" id="kpiBoost">1.85<span>BAR</span></div></div>
+        <div class="glass kpi"><div class="k-label">Dry Mass</div><div class="k-val">1,285<span>KG</span></div></div>
+        <div class="glass kpi"><div class="k-label">Top Speed</div><div class="k-val" id="kpiTop">296<span>KM/H</span></div></div>
+      </div>
+    </section>
+
+    <section class="block reveal" id="modes">
+      <div class="sec-tag">01 / Track Calibration &amp; Livery</div>
+      <h2 class="sec-title">Drive Mode &amp; Studio Glass</h2>
+      <p class="sec-desc">Switch chassis maps to shift boost, traction, redline limit, and airflow behavior — or restyle the livery finish.</p>
+      <div class="pill-grid" id="modeGrid"></div>
+      <div class="pill-grid" id="liveryGrid" style="margin-top:12px;"></div>
+    </section>
+
+    <section class="block reveal" id="telemetry">
+      <div class="sec-tag">02 / Live Telemetry Sandbox</div>
+      <h2 class="sec-title">Performance &amp; Aero Lab</h2>
+      <p class="sec-desc">Tune rear wing angle, ride height, and throttle — trigger a 1→6 Launch Pull with live shift LEDs, G-force vector, and optional synthesized engine tone.</p>
+
+      <div class="perf-grid">
+        <div class="glass pad tilt">
+          <div class="slider-row" style="margin-top:0;">
+            <div class="slider-head"><label for="wingS">Rear Wing Angle</label><span class="r" id="wingR">10°</span></div>
+            <input id="wingS" type="range" min="0" max="18" value="10" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><label for="heightS">Ride Height</label><span class="r" id="heightR">56 mm</span></div>
+            <input id="heightS" type="range" min="45" max="85" value="56" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><label for="thrS">Throttle Input</label><span class="r" id="thrR">58%</span></div>
+            <input id="thrS" type="range" min="0" max="100" value="58" />
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="launchBtn">Launch Pull (1 → 6)</button>
+            <button class="btn" id="soundBtn">Sound: Off</button>
+            <button class="btn" id="resetBtn">Reset</button>
+          </div>
+
+          <div class="metrics-2x2">
+            <div class="mini-glass"><div class="k-label">Downforce</div><div class="k-val" id="dfOut">652<span>KG</span></div></div>
+            <div class="mini-glass"><div class="k-label">Drag</div><div class="k-val" id="cdOut">0.54<span>Cd</span></div></div>
+            <div class="mini-glass"><div class="k-label">TC Stage</div><div class="k-val" id="tcOut">3<span>/12</span></div></div>
+            <div class="mini-glass"><div class="k-label">Peak Boost</div><div class="k-val" id="bstOut">1.42<span>BAR</span></div></div>
+          </div>
+        </div>
+
+        <div class="glass pad cluster tilt">
+          <div class="leds" id="leds"></div>
+          <div class="gauge-row">
+            <svg class="tacho" viewBox="0 0 260 260" aria-label="RPM Gauge">
+              <defs>
+                <linearGradient id="gGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="var(--accent-2)" />
+                  <stop offset="65%" stop-color="var(--accent)" />
+                  <stop offset="100%" stop-color="#EF4444" />
+                </linearGradient>
+              </defs>
+              <circle cx="130" cy="130" r="102" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="14" stroke-dasharray="480 640" stroke-linecap="round" transform="rotate(135 130 130)" />
+              <circle id="rpmArc" cx="130" cy="130" r="102" fill="none" stroke="url(#gGrad)" stroke-width="14" stroke-dasharray="0 640" stroke-linecap="round" transform="rotate(135 130 130)" style="transition:stroke-dasharray 0.12s linear;" />
+              <text x="130" y="128" text-anchor="middle" fill="#F5F8FD" font-family="ui-monospace,monospace" font-size="38" font-weight="800" id="rpmText">4,800</text>
+              <text x="130" y="150" text-anchor="middle" fill="#93A3B8" font-family="ui-monospace,monospace" font-size="10.5" letter-spacing="2" id="rpmSub">RPM / 7,500</text>
+              <text x="130" y="196" text-anchor="middle" fill="var(--accent)" font-family="ui-monospace,monospace" font-size="14" font-weight="700" id="spdText">204 KM/H</text>
+            </svg>
+            <div class="gforce">
+              <div class="g-dot" id="gDot"></div>
+              <div class="g-label" id="gText">0.0G LAT</div>
+            </div>
+          </div>
+          <div class="gear-chip">XTRAC 6-SPD<strong id="gearText">G4</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal" id="engineering">
+      <div class="sec-tag">03 / Architecture</div>
+      <h2 class="sec-title">Engineering Deck</h2>
+      <div class="tabs" id="engTabs"></div>
+      <div class="eng-grid">
+        <div class="glass eng-media tilt">
+          <img id="engImg" src="assets/rear_wing.jpg" alt="BMW M4 GT3 detail" />
+          <div class="eng-cap">
+            <div class="k-label" style="color:var(--accent);" id="engKick">AERO PACKAGE</div>
+            <h3 id="engTitle">Swan-Neck Carbon Rear Wing</h3>
+            <p id="engCopy">Top-mounted pylons preserve clean underside airflow for maximum cornering downforce.</p>
+          </div>
+        </div>
+        <div class="glass spec-list tilt" id="engBars"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>BMW M4 GT3 EVO // LIQUID GLASS PERFORMANCE</span>
+    <span>ZERO EXTERNAL DEPENDENCIES &bull; P58 3.0L TWINPOWER TURBO</span>
+  </footer>
+
+<script>
+(() => {
+  /* -------- Drive Modes -------- */
+  const modes = [
+    { name: "Qualifying", code: "MAX BOOST / LOW TC", hp: 590, boost: 1.85, redline: 7500, tc: 2, top: 296, swatch: "linear-gradient(90deg,#00A1E4,#1C69D4,#E22718)" },
+    { name: "Endurance", code: "24H THERMAL MAP", hp: 565, boost: 1.62, redline: 7200, tc: 5, top: 289, swatch: "linear-gradient(90deg,#1C69D4,#38BDF8)" },
+    { name: "Wet Track", code: "HIGH TC / SOFT THROTTLE", hp: 520, boost: 1.38, redline: 6900, tc: 9, top: 271, swatch: "linear-gradient(90deg,#0EA5E9,#64748B)" },
+    { name: "Pit Limiter", code: "SPEED LOCK 60 KM/H", hp: 240, boost: 0.35, redline: 4200, tc: 12, top: 60, swatch: "linear-gradient(90deg,#F59E0B,#EF4444)" }
+  ];
+  let curMode = modes[0];
+  const modeGrid = document.getElementById("modeGrid");
+  modes.forEach((m, i) => {
+    const b = document.createElement("button");
+    b.className = "glass choice-card" + (i === 0 ? " active" : "");
+    b.innerHTML = `<div class="swatch" style="background:${m.swatch}"></div><div class="c-title">${m.name}</div><div class="c-sub">${m.code}</div>`;
+    b.addEventListener("click", () => {
+      curMode = m;
+      [...modeGrid.children].forEach((el, j) => el.classList.toggle("active", j === i));
+      document.getElementById("navMode").textContent = m.name.toUpperCase().slice(0, 8);
+      document.getElementById("kpiHp").innerHTML = `${m.hp}<span>HP</span>`;
+      document.getElementById("kpiBoost").innerHTML = `${m.boost.toFixed(2)}<span>BAR</span>`;
+      document.getElementById("kpiTop").innerHTML = `${m.top}<span>KM/H</span>`;
+      document.getElementById("tcOut").innerHTML = `${m.tc}<span>/12</span>`;
+      document.getElementById("rpmSub").textContent = `RPM / ${m.redline.toLocaleString()}`;
+      updateSim();
+    });
+    modeGrid.appendChild(b);
+  });
+
+  /* -------- Liveries -------- */
+  const liveries = [
+    { name: "M Works", code: "TRI-COLOR", swatch: "linear-gradient(90deg,#00A1E4,#1C69D4,#E22718)", a: "#00A1E4", a2: "#1C69D4", a3: "#E22718", ga: "rgba(0,161,228,0.30)", gb: "rgba(226,39,24,0.22)", f: "contrast(1.08) saturate(1.12)", rgb: [0,161,228] },
+    { name: "Frozen Obsidian", code: "STEALTH", swatch: "linear-gradient(90deg,#334155,#94A3B8,#E2E8F0)", a: "#CBD5E1", a2: "#475569", a3: "#94A3B8", ga: "rgba(148,163,184,0.25)", gb: "rgba(51,65,85,0.24)", f: "grayscale(0.95) contrast(1.18) brightness(0.94)", rgb: [203,213,225] },
+    { name: "Isle of Man", code: "METALLIC C4G", swatch: "linear-gradient(90deg,#047857,#10B981,#6EE7B7)", a: "#34D399", a2: "#059669", a3: "#F59E0B", ga: "rgba(16,185,129,0.28)", gb: "rgba(5,150,105,0.2)", f: "hue-rotate(-55deg) saturate(1.38) contrast(1.08)", rgb: [52,211,153] },
+    { name: "Sao Paulo", code: "TRACK C4H", swatch: "linear-gradient(90deg,#CA8A04,#EAB308,#FEF08A)", a: "#FACC15", a2: "#CA8A04", a3: "#EF4444", ga: "rgba(250,204,21,0.24)", gb: "rgba(234,179,8,0.16)", f: "hue-rotate(-145deg) saturate(1.48) contrast(1.1) brightness(1.04)", rgb: [250,204,21] }
+  ];
+  let streamRGB = liveries[0].rgb;
+  const liveryGrid = document.getElementById("liveryGrid");
+  liveries.forEach((l, i) => {
+    const b = document.createElement("button");
+    b.className = "glass choice-card" + (i === 0 ? " active" : "");
+    b.innerHTML = `<div class="swatch" style="background:${l.swatch}"></div><div class="c-title">${l.name}</div><div class="c-sub">${l.code}</div>`;
+    b.addEventListener("click", () => {
+      const r = document.documentElement.style;
+      r.setProperty("--accent", l.a); r.setProperty("--accent-2", l.a2); r.setProperty("--accent-3", l.a3);
+      r.setProperty("--glow-a", l.ga); r.setProperty("--glow-b", l.gb); r.setProperty("--car-filter", l.f);
+      streamRGB = l.rgb;
+      [...liveryGrid.children].forEach((el, j) => el.classList.toggle("active", j === i));
+    });
+    liveryGrid.appendChild(b);
+  });
+
+  /* -------- Engineering Tabs -------- */
+  const eng = [
+    { label: "Aero & Wing", img: "assets/rear_wing.jpg", kick: "AERO PACKAGE", title: "Swan-Neck Carbon Rear Wing", copy: "Top-mounted pylons preserve clean underside airflow, pairing with a multi-fin rear diffuser for sustained cornering grip.", bars: [["Rear Downforce", "95%", 95], ["Ground Effect", "89%", 89], ["High-Speed Stability", "92%", 92], ["L/D Efficiency", "85%", 85]] },
+    { label: "P58 Engine", img: "assets/hero_side.jpg", kick: "POWERTRAIN", title: "3.0L Inline-6 TwinPower Turbo", copy: "Competition-spec P58 with dry-sump lubrication, forged internals, and rapid anti-lag turbo response.", bars: [["Peak Output", "590 HP", 93], ["Peak Torque", "700 Nm", 89], ["Thermal Margin", "96%", 96], ["24h Endurance Score", "98%", 98]] },
+    { label: "Cockpit & TC", img: "assets/cockpit.jpg", kick: "ELECTRONICS", title: "Carbon GT3 Steering Hub", copy: "Direct rotary control for 10-map Bosch M5 ABS, 12-stage traction control, engine braking, and shift LEDs.", bars: [["Bosch M5 ABS", "10 Maps", 95], ["Traction Control", "12 Stages", 93], ["Xtrac Shift Time", "38 ms", 96], ["Telemetry Rate", "1,000 Hz", 98]] }
+  ];
+  const engTabs = document.getElementById("engTabs");
+  const engImg = document.getElementById("engImg");
+  const engBars = document.getElementById("engBars");
+  function showEng(i) {
+    const e = eng[i];
+    [...engTabs.children].forEach((b, j) => b.classList.toggle("active", j === i));
+    engImg.style.opacity = "0";
+    setTimeout(() => {
+      engImg.src = e.img;
+      document.getElementById("engKick").textContent = e.kick;
+      document.getElementById("engTitle").textContent = e.title;
+      document.getElementById("engCopy").textContent = e.copy;
+      engImg.style.opacity = "1";
+    }, 170);
+    engBars.innerHTML = e.bars.map(([n, v, p]) => `<div><div class="spec-meta"><span>${n}</span><span class="v">${v}</span></div><div class="track"><div class="fill" data-p="${p}"></div></div></div>`).join("");
+    requestAnimationFrame(() => setTimeout(() => engBars.querySelectorAll(".fill").forEach(el => el.style.width = el.dataset.p + "%"), 60));
+  }
+  eng.forEach((e, i) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (i === 0 ? " active" : "");
+    b.textContent = e.label;
+    b.addEventListener("click", () => showEng(i));
+    engTabs.appendChild(b);
+  });
+  showEng(0);
+
+  /* -------- Shift LEDs & Simulator -------- */
+  const ledsEl = document.getElementById("leds");
+  const leds = Array.from({ length: 10 }, (_, i) => {
+    const s = document.createElement("span");
+    s.className = "led " + (i < 4 ? "g" : i < 7 ? "y" : "r");
+    ledsEl.appendChild(s); return s;
+  });
+
+  const wingS = document.getElementById("wingS");
+  const heightS = document.getElementById("heightS");
+  const thrS = document.getElementById("thrS");
+  const rpmArc = document.getElementById("rpmArc");
+  const gDot = document.getElementById("gDot");
+  let sim = { wing: 10, height: 56, thr: 58 };
+
+  /* Optional Web Audio engine synth */
+  let actx = null, osc = null, gain = null, soundOn = false;
+  document.getElementById("soundBtn").addEventListener("click", (ev) => {
+    if (!soundOn) {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      osc = actx.createOscillator(); gain = actx.createGain();
+      osc.type = "sawtooth"; gain.gain.value = 0.025;
+      const filt = actx.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 460;
+      osc.connect(filt); filt.connect(gain); gain.connect(actx.destination);
+      osc.start(); soundOn = true; ev.target.textContent = "Sound: On";
+    } else {
+      try { osc.stop(); } catch {}
+      soundOn = false; ev.target.textContent = "Sound: Off";
+    }
+  });
+
+  function updateSim(cRpm, cSpd, cGear) {
+    const wing = +wingS.value, height = +heightS.value, thr = +thrS.value;
+    sim = { wing, height, thr };
+    document.getElementById("wingR").textContent = wing + "°";
+    document.getElementById("heightR").textContent = height + " mm";
+    document.getElementById("thrR").textContent = thr + "%";
+
+    const df = Math.round(320 + wing * 24 + (85 - height) * 3.8);
+    const cd = +(0.39 + wing * 0.0145 + (85 - height) * 0.0007).toFixed(2);
+    const maxS = Math.min(curMode.top, Math.round(310 - wing * 2.0));
+    const boost = +(curMode.boost * (0.25 + 0.75 * (thr / 100))).toFixed(2);
+    const spd = cSpd != null ? Math.round(cSpd) : Math.round((thr / 100) * maxS);
+    const gear = cGear != null ? cGear : Math.max(1, Math.min(6, Math.ceil((spd / Math.max(1, maxS)) * 6)));
+    const rpm = cRpm != null ? Math.round(cRpm) : Math.round(1200 + (thr / 100) * (curMode.redline - 1200));
+
+    document.getElementById("dfOut").innerHTML = `${df}<span>KG</span>`;
+    document.getElementById("cdOut").innerHTML = `${cd.toFixed(2)}<span>Cd</span>`;
+    document.getElementById("bstOut").innerHTML = `${boost.toFixed(2)}<span>BAR</span>`;
+    document.getElementById("rpmText").textContent = rpm.toLocaleString();
+    document.getElementById("spdText").textContent = `${spd} KM/H`;
+    document.getElementById("gearText").textContent = spd < 2 ? "N" : `G${gear}`;
+    rpmArc.setAttribute("stroke-dasharray", `${Math.min(480, (rpm / 7500) * 480)} 640`);
+
+    const lit = Math.round(((rpm - 2600) / Math.max(800, curMode.redline - 2600)) * 10);
+    const red = rpm >= curMode.redline - 350;
+    leds.forEach((l, i) => { l.classList.toggle("on", i < lit); l.classList.toggle("flash", red && i >= 7); });
+
+    const gLon = ((thr / 100) * 1.15).toFixed(1);
+    const gx = Math.sin(rpm * 0.004) * 18 * (thr / 100);
+    const gy = (thr / 100) * 26;
+    gDot.style.transform = `translate(calc(-50% + ${gx.toFixed(1)}px), calc(-50% + ${gy.toFixed(1)}px))`;
+    document.getElementById("gText").textContent = `${gLon}G ACCEL`;
+
+    if (soundOn && osc) {
+      osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
+    }
+  }
+  [wingS, heightS, thrS].forEach(el => el.addEventListener("input", () => updateSim()));
+  let pull = null;
+  const launchBtn = document.getElementById("launchBtn");
+  function stopPull() { if (pull) { clearInterval(pull); pull = null; } launchBtn.textContent = "Launch Pull (1 → 6)"; }
+  launchBtn.addEventListener("click", () => {
+    if (pull) { stopPull(); return; }
+    let g = 1, r = 2900, s = 0;
+    launchBtn.textContent = "Stop Pull";
+    pull = setInterval(() => {
+      const cap = Math.min(curMode.top, 310 - +wingS.value * 2.0);
+      thrS.value = 96;
+      r += 210 + (6 - g) * 65;
+      s = Math.min(cap, s + (3.8 - g * 0.45));
+      if (r >= curMode.redline - 150 && g < 6) { g++; r = Math.round(curMode.redline * 0.65); }
+      if (s >= cap - 1 && r >= curMode.redline - 250) { stopPull(); return; }
+      updateSim(Math.min(curMode.redline, r), s, g);
+    }, 45);
+  });
+  document.getElementById("resetBtn").addEventListener("click", () => { stopPull(); wingS.value = 10; heightS.value = 56; thrS.value = 58; updateSim(); });
+  updateSim();
+
+  /* -------- Wind-Tunnel Canvas -------- */
+  const c = document.getElementById("wind");
+  const ctx = c.getContext("2d");
+  let px = -999, py = -999;
+  function rs() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    c.width = window.innerWidth * dpr; c.height = window.innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", rs); rs();
+  window.addEventListener("pointermove", e => { px = e.clientX; py = e.clientY; }, { passive: true });
+  const lines = Array.from({ length: window.innerWidth < 768 ? 55 : 95 }, () => ({
+    x: Math.random() * window.innerWidth, y: Math.random() * window.innerHeight,
+    len: 36 + Math.random() * 96, spd: 0.75 + Math.random() * 1.4, a: 0.16 + Math.random() * 0.34
+  }));
+  function loop() {
+    const w = window.innerWidth, h = window.innerHeight;
+    ctx.clearRect(0, 0, w, h);
+    const mult = 1.6 + (sim.thr / 100) * 7.2;
+    const defl = (sim.wing / 18) * 2.1;
+    const [r, g, b] = streamRGB;
+    for (const p of lines) {
+      p.x += p.spd * mult;
+      const d = Math.hypot(p.x - px, p.y - py);
+      if (d < 150) p.y += (p.y > py ? 1.2 : -1.2);
+      const wave = Math.sin(p.x * 0.0045 + p.y * 0.01) * defl;
+      p.y += wave * 0.25;
+      if (p.x - p.len > w) { p.x = -p.len - 20; p.y = Math.random() * h; }
+      if (p.y < -10) p.y = h + 10; if (p.y > h + 10) p.y = -10;
+      const grad = ctx.createLinearGradient(p.x - p.len, p.y, p.x, p.y);
+      grad.addColorStop(0, `rgba(${r},${g},${b},0)`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},${p.a})`);
+      ctx.strokeStyle = grad; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(p.x - p.len, p.y - wave * 2.2); ctx.lineTo(p.x, p.y); ctx.stroke();
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  /* -------- Subtle 3D Tilt -------- */
+  if (window.matchMedia("(pointer: fine)").matches) {
+    document.querySelectorAll(".tilt").forEach(el => {
+      el.addEventListener("pointermove", e => {
+        const rc = el.getBoundingClientRect();
+        const x = (e.clientX - rc.left) / rc.width - 0.5;
+        const y = (e.clientY - rc.top) / rc.height - 0.5;
+        el.style.transform = `perspective(1000px) rotateX(${(-y * 3).toFixed(2)}deg) rotateY(${(x * 3.4).toFixed(2)}deg)`;
+      });
+      el.addEventListener("pointerleave", () => el.style.transform = "");
+    });
+  }
+
+  /* -------- Scroll Reveals -------- */
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
+  document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+})();
+</script>
+</body>
+</html>
