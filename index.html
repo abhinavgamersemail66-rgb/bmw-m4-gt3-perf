@@ -65,6 +65,47 @@
   @keyframes floatA { from { transform: translate3d(0,0,0); } to { transform: translate3d(48px, 40px, 0); } }
   @keyframes floatB { from { transform: translate3d(0,0,0); } to { transform: translate3d(-44px, -34px, 0); } }
 
+  /* BMW M4 Competition GPU Glow-Follow Spotlight (translate3d = zero repaint!) */
+  .glow-follow {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 540px;
+    height: 540px;
+    margin: -270px 0 0 -270px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    will-change: transform, opacity;
+    background: radial-gradient(
+      circle,
+      rgba(0, 161, 228, 0.22) 0%,
+      rgba(28, 105, 212, 0.14) 32%,
+      rgba(226, 39, 24, 0.08) 58%,
+      transparent 76%
+    );
+    transition: opacity 0.35s ease;
+  }
+  .glow-follow.on { opacity: 1; }
+
+  /* Card-local M Competition glow overlay (updates only active card) */
+  .glass::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: var(--cg, 0);
+    transition: opacity 0.3s ease;
+    background: radial-gradient(
+      280px circle at var(--cx, 50%) var(--cy, 50%),
+      rgba(0, 161, 228, 0.18) 0%,
+      rgba(28, 105, 212, 0.10) 42%,
+      rgba(226, 39, 24, 0.06) 70%,
+      transparent 100%
+    );
+  }
+
   /* Full-bleed wind-tunnel canvas */
   #wind {
     position: fixed;
@@ -406,6 +447,7 @@
 <body>
   <div class="orb orb-a"></div>
   <div class="orb orb-b"></div>
+  <div class="glow-follow" id="glowFollow"></div>
   <canvas id="wind"></canvas>
 
   <div class="nav-wrap">
@@ -652,15 +694,17 @@
   const gDot = document.getElementById("gDot");
   let sim = { wing: 10, height: 56, thr: 58 };
 
-  /* -------- Pre-baked Equal-Power 4-Zone Audio Engine (Kiro + Qwen + Final QA) -------- */
+  /* -------- Pre-baked Equal-Power 4-Zone Audio Engine + 100% Continuous Combustion Lock -------- */
+  // Zone 4 uses the flattest RMS plateau (3.0s-4.5s, CV=0.104) verified via ffmpeg PCM analysis
+  // so 100% throttle sounds like continuous sustained combustion, NOT revving up & down.
   const AUDIO_ZONES = [
-    { id: 0, label: "Zone 1: Idle / Cruise",  start: 0.4,  end: 4.0,  rateMin: 0.84, rateMax: 0.96, volMin: 0.36, volMax: 0.54 },
-    { id: 1, label: "Zone 2: Part-Load Pull", start: 4.0,  end: 8.0,  rateMin: 0.96, rateMax: 1.12, volMin: 0.54, volMax: 0.72 },
-    { id: 2, label: "Zone 3: Hard Mid-Range", start: 8.0,  end: 12.0, rateMin: 1.10, rateMax: 1.28, volMin: 0.72, volMax: 0.88 },
-    { id: 3, label: "Zone 4: WOT Sustain",    start: 11.8, end: 15.6, rateMin: 1.24, rateMax: 1.50, volMin: 0.88, volMax: 1.00 }
+    { id: 0, label: "Zone 1: Idle / Cruise",       start: 0.4, end: 4.0,  rateMin: 0.84, rateMax: 0.96, volMin: 0.36, volMax: 0.54 },
+    { id: 1, label: "Zone 2: Part-Load Pull",      start: 4.0, end: 8.0,  rateMin: 0.96, rateMax: 1.12, volMin: 0.54, volMax: 0.72 },
+    { id: 2, label: "Zone 3: Hard Mid-Range",      start: 8.0, end: 12.0, rateMin: 1.10, rateMax: 1.26, volMin: 0.72, volMax: 0.86 },
+    { id: 3, label: "Zone 4: WOT Combustion Lock", start: 3.0, end: 4.5,  rateMin: 0.99, rateMax: 1.02, volMin: 0.82, volMax: 0.96 }
   ];
   const HYST = 3;
-  const XFADE_SEC = 0.22;
+  const XFADE_SEC = 0.24;
   const ZONE_XFADE_SEC = 0.24;
 
   function makeEqualPowerCurves(n = 128) {
@@ -675,25 +719,21 @@
   }
   const CURVES = makeEqualPowerCurves(128);
 
-  // Pre-bake tail folded onto head using equal-power cos/sin -> sample-accurate zero-gap loop
   function bakeSeamlessZoneBuffer(ctx, srcBuf, startSec, endSec, xfadeSec = XFADE_SEC) {
     const sr = srcBuf.sampleRate;
     const sIdx = Math.max(0, Math.floor(startSec * sr));
     const eIdx = Math.min(srcBuf.length, Math.ceil(endSec * sr));
     const span = eIdx - sIdx;
-    const xLen = Math.min(Math.floor(xfadeSec * sr), Math.floor(span * 0.25));
+    const xLen = Math.min(Math.floor(xfadeSec * sr), Math.floor(span * 0.28));
     const outLen = Math.max(128, span - xLen);
     const chCount = srcBuf.numberOfChannels;
     const out = ctx.createBuffer(chCount, outLen, sr);
     for (let ch = 0; ch < chCount; ch++) {
       const src = srcBuf.getChannelData(ch);
       const dst = out.getChannelData(ch);
-      // Crossfade last xLen tail samples onto first xLen head samples
       for (let i = 0; i < xLen; i++) {
         const t = i / Math.max(1, xLen - 1);
-        const fadeOut = Math.cos(t * Math.PI * 0.5);
-        const fadeIn = Math.sin(t * Math.PI * 0.5);
-        dst[i] = src[eIdx - xLen + i] * fadeOut + src[sIdx + i] * fadeIn;
+        dst[i] = src[eIdx - xLen + i] * Math.cos(t * Math.PI * 0.5) + src[sIdx + i] * Math.sin(t * Math.PI * 0.5);
       }
       for (let i = xLen; i < outLen; i++) {
         dst[i] = src[sIdx + i];
@@ -705,7 +745,9 @@
   let actx = null, osc = null, synthGain = null, soundOn = false;
   let audioBuf = null, zoneBuffers = [], bufSrc = null, bufGain = null;
   let lpFilter = null, clipper = null, masterGain = null;
-  let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0, zoneStartTime = 0;
+  // Continuous inline-6 combustion drone layer (engages smoothly at high throttle)
+  let droneOscs = [], droneGain = null, roarSrc = null, roarFilter = null, roarGain = null;
+  let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0, zoneStartTime = 0, wotSince = 0;
   let usingRealAudio = false;
   let realAudioUrl = "assets/m4_gt3_v3.flac";
   const audioStatus = document.getElementById("audioStatus");
@@ -740,6 +782,60 @@
     masterGain.connect(actx.destination);
   }
 
+  function startCombustionDrone() {
+    if (!actx || droneOscs.length) return;
+    droneGain = actx.createGain();
+    droneGain.gain.value = 0.0001;
+
+    // Inline-6 4-stroke: crank fundamental + firing freq (3x crank) + 2nd firing harmonic (6x crank)
+    const specs = [
+      ["triangle", 116.7, 0.14],
+      ["sawtooth", 350.0, 0.08],
+      ["sine",     700.0, 0.04]
+    ];
+    droneOscs = specs.map(([type, freq, amp]) => {
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      o.type = type;
+      o.frequency.value = freq;
+      g.gain.value = amp;
+      o.connect(g);
+      g.connect(droneGain);
+      o.start();
+      return o;
+    });
+    droneGain.connect(lpFilter);
+
+    // Filtered combustion air roar (white noise -> bandpass 320Hz Q=1.4)
+    const nLen = actx.sampleRate * 2;
+    const nBuf = actx.createBuffer(1, nLen, actx.sampleRate);
+    const nd = nBuf.getChannelData(0);
+    for (let i = 0; i < nLen; i++) nd[i] = Math.random() * 2 - 1;
+    roarSrc = actx.createBufferSource();
+    roarSrc.buffer = nBuf;
+    roarSrc.loop = true;
+
+    roarFilter = actx.createBiquadFilter();
+    roarFilter.type = "bandpass";
+    roarFilter.frequency.value = 320;
+    roarFilter.Q.value = 1.4;
+
+    roarGain = actx.createGain();
+    roarGain.gain.value = 0.0001;
+
+    roarSrc.connect(roarFilter);
+    roarFilter.connect(roarGain);
+    roarGain.connect(lpFilter);
+    roarSrc.start();
+  }
+
+  function stopCombustionDrone() {
+    droneOscs.forEach(o => { try { o.stop(); o.disconnect(); } catch {} });
+    droneOscs = [];
+    if (roarSrc) { try { roarSrc.stop(); roarSrc.disconnect(); } catch {} roarSrc = null; }
+    droneGain = null; roarGain = null; roarFilter = null;
+  }
+
   async function loadRealBuffer(url, label) {
     try {
       ensureDspBus();
@@ -749,13 +845,13 @@
       audioBuf = await actx.decodeAudioData(arr);
       usingRealAudio = true;
       const scale = audioBuf.duration / 16.0;
-      const base = [[0.4, 4.0], [4.0, 8.0], [8.0, 12.0], [11.8, 15.6]];
+      const base = [[0.4, 4.0], [4.0, 8.0], [8.0, 12.0], [3.0, 4.5]];
       zoneBuffers = AUDIO_ZONES.map((z, idx) => {
         z.start = Math.min(audioBuf.duration - 0.5, base[idx][0] * scale);
         z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.8, base[idx][1] * scale));
         return bakeSeamlessZoneBuffer(actx, audioBuf, z.start, z.end, XFADE_SEC);
       });
-      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, 4-zone baked equal-power loop ready)`;
+      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, steady WOT combustion ready)`;
       return true;
     } catch {
       return false;
@@ -765,7 +861,7 @@
   fetch(realAudioUrl, { method: "HEAD" }).then(r => {
     if (r.ok) {
       usingRealAudio = true;
-      audioStatus.textContent = "Audio source: pure m4_gt3_v3.flac (seamless equal-power 4-zone ready)";
+      audioStatus.textContent = "Audio source: m4_gt3_v3.flac (continuous WOT combustion lock ready)";
     }
   }).catch(() => {});
 
@@ -797,8 +893,9 @@
       }
       setTimeout(() => { try { s.stop(); s.disconnect(); } catch {} }, 220);
     }
+    stopCombustionDrone();
     if (osc) { try { osc.stop(); osc.disconnect(); } catch {} osc = null; }
-    currentZoneIdx = -1;
+    currentZoneIdx = -1; wotSince = 0;
   }
 
   function startZone(zIdx, targetVol) {
@@ -814,30 +911,26 @@
 
     const g = actx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    const inCurve = CURVES.fadeIn.map(v => Math.max(0.0001, v * targetVol));
-    g.gain.setValueCurveAtTime(inCurve, now, ZONE_XFADE_SEC);
+    g.gain.setValueCurveAtTime(CURVES.fadeIn.map(v => Math.max(0.0001, v * targetVol)), now, ZONE_XFADE_SEC);
 
     src.connect(g);
     g.connect(lpFilter);
 
-    // Phase-coherent offset so entering mid-pull stays continuous
     const offset = currentZoneIdx >= 0 ? ((now - zoneStartTime) % zBuf.duration) : 0;
     src.start(now, Math.max(0, offset));
 
     if (oldGain) {
       const curV = Math.max(0.0001, oldGain.gain.value || targetVol);
-      const outCurve = CURVES.fadeOut.map(v => Math.max(0.0001, v * curV));
       try {
         oldGain.gain.cancelScheduledValues(now);
-        oldGain.gain.setValueCurveAtTime(outCurve, now, ZONE_XFADE_SEC);
+        oldGain.gain.setValueCurveAtTime(CURVES.fadeOut.map(v => Math.max(0.0001, v * curV)), now, ZONE_XFADE_SEC);
       } catch {}
     }
     if (oldSrc) {
       setTimeout(() => { try { oldSrc.stop(); oldSrc.disconnect(); } catch {} }, Math.ceil((ZONE_XFADE_SEC + 0.1) * 1000));
     }
 
-    bufSrc = src;
-    bufGain = g;
+    bufSrc = src; bufGain = g;
     zoneStartTime = now - offset;
     currentZoneIdx = zIdx;
   }
@@ -848,23 +941,35 @@
     if (!soundOn || !actx) return;
 
     if (usingRealAudio && zoneBuffers.length === 4 && lpFilter && clipper && masterGain) {
+      startCombustionDrone();
       const now = actx.currentTime;
       const zIdx = resolveZoneWithHysteresis(thr);
       const z = AUDIO_ZONES[zIdx];
       const localT = Math.max(0, Math.min(1, (thr - zIdx * 25) / 25));
       const vol = z.volMin + (z.volMax - z.volMin) * localT;
 
-      if (zIdx !== currentZoneIdx) {
-        startZone(zIdx, vol);
-      } else if (bufGain) {
-        bufGain.gain.setTargetAtTime(vol, now, 0.06);
+      // Steady-state WOT combustion lock at >=98% for >150ms
+      if (thr >= 98) { if (!wotSince) wotSince = now; } else { wotSince = 0; }
+      const locked = wotSince > 0 && (now - wotSince) > 0.15;
+
+      if (zIdx !== currentZoneIdx) startZone(zIdx, vol);
+      else if (bufGain) bufGain.gain.setTargetAtTime(vol, now, 0.06);
+
+      // Blend inline-6 steady combustion drone + bandpass air roar smoothly above 60% throttle
+      const wotBlend = thr > 60 ? Math.pow((thr - 60) / 40, 1.2) : 0;
+      const crankHz = Math.max(40, Math.min(130, rpm / 60));
+      const lockCrank = locked ? 116.7 : crankHz;
+      if (droneOscs.length === 3) {
+        droneOscs[0].frequency.setTargetAtTime(lockCrank, now, 0.08);
+        droneOscs[1].frequency.setTargetAtTime(lockCrank * 3, now, 0.08);
+        droneOscs[2].frequency.setTargetAtTime(lockCrank * 6, now, 0.08);
       }
+      if (droneGain) droneGain.gain.setTargetAtTime(wotBlend * 0.13, now, 0.09);
+      if (roarGain) roarGain.gain.setTargetAtTime(wotBlend * (locked ? 0.055 : 0.032), now, 0.09);
 
-      const cutoff = 900 + Math.pow(thr / 100, 1.35) * 8600;
+      const cutoff = 950 + Math.pow(thr / 100, 1.35) * 8550;
       lpFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
-
-      const drive = thr > 80 ? ((thr - 80) / 20) * 1.4 : 0;
-      clipper.curve = makeSoftClipCurve(drive);
+      clipper.curve = makeSoftClipCurve(thr > 80 ? ((thr - 80) / 20) * 1.2 : 0);
 
       if (drop > 20 && now > burbleCooldown) {
         burbleCooldown = now + 0.35;
@@ -873,10 +978,16 @@
         masterGain.gain.setTargetAtTime(0.95, now + 0.10, 0.08);
       }
 
-      const rate = z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, (rpm / 7500) * 0.55);
-      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.065);
+      const rate = locked
+        ? 1.000
+        : zIdx === 3
+          ? z.rateMin + (z.rateMax - z.rateMin) * localT
+          : z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, (rpm / 7500) * 0.5);
+      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.08);
 
-      audioStatus.textContent = `LIVE • ${z.label} | ${rate.toFixed(2)}x | Equal-Power Loop`;
+      audioStatus.textContent = locked
+        ? `LOCKED WOT • Continuous Combustion | 1.00x + I6 Drone & Roar`
+        : `LIVE • ${z.label} | ${rate.toFixed(2)}x | Drone ${Math.round(wotBlend * 100)}%`;
     } else if (osc) {
       osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
     }
@@ -1036,6 +1147,40 @@
   });
   document.getElementById("lbClose").addEventListener("click", () => lightbox.classList.remove("open"));
   lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.classList.remove("open"); });
+
+  /* -------- GPU Glow-Follow (BMW M4 Competition Tri-Color) -------- */
+  const glowEl = document.getElementById("glowFollow");
+  let gx = window.innerWidth * 0.5, gy = window.innerHeight * 0.35, glowRaf = false;
+  let activeCard = null;
+  function updateGlow() {
+    glowRaf = false;
+    glowEl.style.transform = `translate3d(${gx.toFixed(1)}px, ${gy.toFixed(1)}px, 0)`;
+    glowEl.classList.add("on");
+  }
+  function onPointer(clientX, clientY, target) {
+    gx = clientX; gy = clientY;
+    if (!glowRaf) { glowRaf = true; requestAnimationFrame(updateGlow); }
+    const card = target && target.closest ? target.closest(".glass") : null;
+    if (activeCard && activeCard !== card) activeCard.style.setProperty("--cg", "0");
+    if (card) {
+      const rc = card.getBoundingClientRect();
+      card.style.setProperty("--cx", `${(((clientX - rc.left) / Math.max(1, rc.width)) * 100).toFixed(1)}%`);
+      card.style.setProperty("--cy", `${(((clientY - rc.top) / Math.max(1, rc.height)) * 100).toFixed(1)}%`);
+      card.style.setProperty("--cg", "1");
+      activeCard = card;
+    } else {
+      activeCard = null;
+    }
+  }
+  window.addEventListener("pointermove", e => onPointer(e.clientX, e.clientY, e.target), { passive: true });
+  window.addEventListener("touchmove", e => {
+    const t = e.touches && e.touches[0];
+    if (t) onPointer(t.clientX, t.clientY, e.target);
+  }, { passive: true });
+  window.addEventListener("pointerleave", () => {
+    glowEl.classList.remove("on");
+    if (activeCard) { activeCard.style.setProperty("--cg", "0"); activeCard = null; }
+  });
 
   /* -------- Scroll Reveals -------- */
   const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
