@@ -983,6 +983,7 @@
     len: 34 + Math.random() * 76, spd: 0.7 + Math.random() * 1.25, a: 0.16 + Math.random() * 0.30
   }));
   let gx = window.innerWidth * 0.5, gy = window.innerHeight * 0.36, targetGx = gx, targetGy = gy, userTouched = false, glowT = 0;
+  let holdTimer = null, glowHoldActive = false, touchStartX = 0, touchStartY = 0;
   function loop() {
     const w = window.innerWidth, h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
@@ -1065,7 +1066,6 @@
 
   /* -------- Smart Touch UX: Quick Swipe = Scroll | Hold (220ms) = Locked Glow-Follow -------- */
   let activeCard = null;
-  let holdTimer = null, glowHoldActive = false, touchStartX = 0, touchStartY = 0;
 
   function onPointer(clientX, clientY, target, snap = false) {
     userTouched = true;
