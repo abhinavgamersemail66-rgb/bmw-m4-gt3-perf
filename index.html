@@ -65,29 +65,30 @@
   @keyframes floatA { from { transform: translate3d(0,0,0); } to { transform: translate3d(48px, 40px, 0); } }
   @keyframes floatB { from { transform: translate3d(0,0,0); } to { transform: translate3d(-44px, -34px, 0); } }
 
-  /* BMW M4 Competition GPU Glow-Follow Spotlight (translate3d = zero repaint!) */
+  /* BMW M4 Competition GPU Glow-Follow Spotlight (screen blend above cards, zero repaint!) */
   .glow-follow {
     position: fixed;
     top: 0;
     left: 0;
-    width: 540px;
-    height: 540px;
-    margin: -270px 0 0 -270px;
+    width: 480px;
+    height: 480px;
+    margin: -240px 0 0 -240px;
     border-radius: 50%;
     pointer-events: none;
-    z-index: 1;
-    opacity: 0;
+    z-index: 40;
+    opacity: 0.92;
+    mix-blend-mode: screen;
     will-change: transform, opacity;
     background: radial-gradient(
       circle,
-      rgba(0, 161, 228, 0.22) 0%,
-      rgba(28, 105, 212, 0.14) 32%,
-      rgba(226, 39, 24, 0.08) 58%,
-      transparent 76%
+      rgba(0, 161, 228, 0.34) 0%,
+      rgba(28, 105, 212, 0.22) 30%,
+      rgba(226, 39, 24, 0.14) 56%,
+      transparent 74%
     );
-    transition: opacity 0.35s ease;
+    transform: translate3d(50vw, 34vh, 0);
+    transition: opacity 0.3s ease;
   }
-  .glow-follow.on { opacity: 1; }
 
   /* Card-local M Competition glow overlay (updates only active card) */
   .glass::after {
@@ -512,9 +513,10 @@
             <div class="slider-head"><label for="heightS">Ride Height</label><span class="r" id="heightR">56 mm</span></div>
             <input id="heightS" type="range" min="45" max="85" value="56" />
           </div>
-          <div class="slider-row">
-            <div class="slider-head"><label for="thrS">Throttle Input</label><span class="r" id="thrR">58%</span></div>
-            <input id="thrS" type="range" min="0" max="100" value="58" />
+          <input id="thrS" type="hidden" value="0" />
+          <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-top:14px;">
+            <span>DRIVE STATE</span>
+            <span id="thrR" style="color:var(--accent);">IDLE / REV</span>
           </div>
 
           <div class="btn-row">
@@ -695,13 +697,14 @@
   let sim = { wing: 10, height: 56, thr: 58 };
 
   /* -------- Pre-baked Equal-Power 4-Zone Audio Engine + 100% Continuous Combustion Lock -------- */
-  // Zone 4 uses the flattest RMS plateau (3.0s-4.5s, CV=0.104) verified via ffmpeg PCM analysis
-  // so 100% throttle sounds like continuous sustained combustion, NOT revving up & down.
+  // Idle/Rev uses the clean 8.0-12.0s (50-70% sound) slice the user liked.
+  // 0->100% Acceleration uses the flattest continuous RMS plateau (3.0-4.5s, CV=0.104)
+  // with steadily rising pitch/filter/harmonic roar — no rev-up/down loop cycling.
   const AUDIO_ZONES = [
-    { id: 0, label: "Zone 1: Idle / Cruise",       start: 0.4, end: 4.0,  rateMin: 0.84, rateMax: 0.96, volMin: 0.36, volMax: 0.54 },
-    { id: 1, label: "Zone 2: Part-Load Pull",      start: 4.0, end: 8.0,  rateMin: 0.96, rateMax: 1.12, volMin: 0.54, volMax: 0.72 },
-    { id: 2, label: "Zone 3: Hard Mid-Range",      start: 8.0, end: 12.0, rateMin: 1.10, rateMax: 1.26, volMin: 0.72, volMax: 0.86 },
-    { id: 3, label: "Zone 4: WOT Combustion Lock", start: 3.0, end: 4.5,  rateMin: 0.99, rateMax: 1.02, volMin: 0.82, volMax: 0.96 }
+    { id: 0, label: "Idle / Rev (50–70% Clip)",   start: 8.0, end: 12.0, rateMin: 0.92, rateMax: 1.04, volMin: 0.56, volMax: 0.70 },
+    { id: 1, label: "Continuous Accel (0→100%)",  start: 3.0, end: 4.5,  rateMin: 0.80, rateMax: 1.68, volMin: 0.62, volMax: 1.00 },
+    { id: 2, label: "Continuous Accel (0→100%)",  start: 3.0, end: 4.5,  rateMin: 0.80, rateMax: 1.68, volMin: 0.62, volMax: 1.00 },
+    { id: 3, label: "WOT Sustain (100% Lock)",    start: 3.0, end: 4.5,  rateMin: 1.64, rateMax: 1.68, volMin: 0.96, volMax: 1.00 }
   ];
   const HYST = 3;
   const XFADE_SEC = 0.24;
@@ -845,7 +848,7 @@
       audioBuf = await actx.decodeAudioData(arr);
       usingRealAudio = true;
       const scale = audioBuf.duration / 16.0;
-      const base = [[0.4, 4.0], [4.0, 8.0], [8.0, 12.0], [3.0, 4.5]];
+      const base = [[8.0, 12.0], [3.0, 4.5], [3.0, 4.5], [3.0, 4.5]];
       zoneBuffers = AUDIO_ZONES.map((z, idx) => {
         z.start = Math.min(audioBuf.duration - 0.5, base[idx][0] * scale);
         z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.8, base[idx][1] * scale));
@@ -876,11 +879,9 @@
   });
 
   function resolveZoneWithHysteresis(thr) {
-    if (currentZoneIdx < 0) return thr < 25 ? 0 : thr < 50 ? 1 : thr < 75 ? 2 : 3;
-    let z = currentZoneIdx;
-    while (z < 3 && thr >= (z + 1) * 25 + HYST) z++;
-    while (z > 0 && thr < z * 25 - HYST) z--;
-    return z;
+    if (thr <= 4) return 0; // Idle / Rev (50-70% clip)
+    if (thr >= 96) return 3; // Continuous WOT Lock
+    return 1; // Continuous rising acceleration plateau
   }
 
   function stopAllAudio() {
@@ -945,31 +946,30 @@
       const now = actx.currentTime;
       const zIdx = resolveZoneWithHysteresis(thr);
       const z = AUDIO_ZONES[zIdx];
-      const localT = Math.max(0, Math.min(1, (thr - zIdx * 25) / 25));
-      const vol = z.volMin + (z.volMax - z.volMin) * localT;
+      const prog = Math.max(0, Math.min(1, thr / 100));
+      const vol = zIdx === 0 ? 0.62 : 0.62 + prog * 0.38;
 
-      // Steady-state WOT combustion lock at >=98% for >150ms
-      if (thr >= 98) { if (!wotSince) wotSince = now; } else { wotSince = 0; }
+      if (thr >= 96) { if (!wotSince) wotSince = now; } else { wotSince = 0; }
       const locked = wotSince > 0 && (now - wotSince) > 0.15;
 
       if (zIdx !== currentZoneIdx) startZone(zIdx, vol);
       else if (bufGain) bufGain.gain.setTargetAtTime(vol, now, 0.06);
 
-      // Blend inline-6 steady combustion drone + bandpass air roar smoothly above 60% throttle
-      const wotBlend = thr > 60 ? Math.pow((thr - 60) / 40, 1.2) : 0;
-      const crankHz = Math.max(40, Math.min(130, rpm / 60));
+      // Continuous inline-6 harmonic combustion + bandpass air roar scales seamlessly 0->100%
+      const wotBlend = zIdx === 0 ? 0.04 : Math.pow(prog, 1.15);
+      const crankHz = Math.max(45, Math.min(130, rpm / 60));
       const lockCrank = locked ? 116.7 : crankHz;
       if (droneOscs.length === 3) {
-        droneOscs[0].frequency.setTargetAtTime(lockCrank, now, 0.08);
-        droneOscs[1].frequency.setTargetAtTime(lockCrank * 3, now, 0.08);
-        droneOscs[2].frequency.setTargetAtTime(lockCrank * 6, now, 0.08);
+        droneOscs[0].frequency.setTargetAtTime(lockCrank, now, 0.06);
+        droneOscs[1].frequency.setTargetAtTime(lockCrank * 3, now, 0.06);
+        droneOscs[2].frequency.setTargetAtTime(lockCrank * 6, now, 0.06);
       }
-      if (droneGain) droneGain.gain.setTargetAtTime(wotBlend * 0.13, now, 0.09);
-      if (roarGain) roarGain.gain.setTargetAtTime(wotBlend * (locked ? 0.055 : 0.032), now, 0.09);
+      if (droneGain) droneGain.gain.setTargetAtTime(wotBlend * 0.15, now, 0.07);
+      if (roarGain) roarGain.gain.setTargetAtTime(wotBlend * (locked ? 0.06 : 0.03), now, 0.07);
 
-      const cutoff = 950 + Math.pow(thr / 100, 1.35) * 8550;
+      const cutoff = 1100 + Math.pow(prog, 1.2) * 8400;
       lpFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
-      clipper.curve = makeSoftClipCurve(thr > 80 ? ((thr - 80) / 20) * 1.2 : 0);
+      clipper.curve = makeSoftClipCurve(thr > 80 ? ((thr - 80) / 20) * 1.1 : 0);
 
       if (drop > 20 && now > burbleCooldown) {
         burbleCooldown = now + 0.35;
@@ -978,16 +978,17 @@
         masterGain.gain.setTargetAtTime(0.95, now + 0.10, 0.08);
       }
 
-      const rate = locked
-        ? 1.000
-        : zIdx === 3
-          ? z.rateMin + (z.rateMax - z.rateMin) * localT
-          : z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, (rpm / 7500) * 0.5);
-      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.08);
+      // Continuous rising pitch from 0.80x -> 1.65x synced to RPM (never cycles up & down)
+      const rate = zIdx === 0
+        ? 0.96
+        : locked
+          ? 1.64
+          : 0.80 + Math.pow(rpm / Math.max(1, curMode.redline), 0.95) * 0.84;
+      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.05);
 
       audioStatus.textContent = locked
-        ? `LOCKED WOT • Continuous Combustion | 1.00x + I6 Drone & Roar`
-        : `LIVE • ${z.label} | ${rate.toFixed(2)}x | Drone ${Math.round(wotBlend * 100)}%`;
+        ? `LOCKED WOT • Continuous 100% Combustion | ${rate.toFixed(2)}x`
+        : `LIVE • ${z.label} | ${rate.toFixed(2)}x | RPM ${Math.round(rpm)}`;
     } else if (osc) {
       osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
     }
@@ -1022,7 +1023,7 @@
     sim = { wing, height, thr };
     document.getElementById("wingR").textContent = wing + "°";
     document.getElementById("heightR").textContent = height + " mm";
-    document.getElementById("thrR").textContent = thr + "%";
+    document.getElementById("thrR").textContent = thr <= 4 ? "IDLE / REV" : thr >= 96 ? "100% WOT LOCK" : `ACCEL ${thr}%`;
 
     const df = Math.round(320 + wing * 24 + (85 - height) * 3.8);
     const cd = +(0.39 + wing * 0.0145 + (85 - height) * 0.0007).toFixed(2);
@@ -1052,7 +1053,7 @@
 
     syncAudioToThrottle(thr, rpm);
   }
-  [wingS, heightS, thrS].forEach(el => el.addEventListener("input", () => updateSim()));
+  [wingS, heightS].forEach(el => el.addEventListener("input", () => updateSim()));
   let pull = null;
   const launchBtn = document.getElementById("launchBtn");
   function stopPull() { if (pull) { clearInterval(pull); pull = null; } launchBtn.textContent = "Launch Pull (1 → 6)"; }
@@ -1070,7 +1071,7 @@
       updateSim(Math.min(curMode.redline, r), s, g);
     }, 45);
   });
-  document.getElementById("resetBtn").addEventListener("click", () => { stopPull(); wingS.value = 10; heightS.value = 56; thrS.value = 58; updateSim(); });
+  document.getElementById("resetBtn").addEventListener("click", () => { stopPull(); wingS.value = 10; heightS.value = 56; thrS.value = 0; updateSim(); });
   updateSim();
 
   /* -------- Wind-Tunnel Canvas (60fps mobile GPU tuned) -------- */
@@ -1148,14 +1149,14 @@
   document.getElementById("lbClose").addEventListener("click", () => lightbox.classList.remove("open"));
   lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.classList.remove("open"); });
 
-  /* -------- GPU Glow-Follow (BMW M4 Competition Tri-Color) -------- */
+  /* -------- GPU Glow-Follow (BMW M4 Competition Tri-Color, Instant Mobile Support) -------- */
   const glowEl = document.getElementById("glowFollow");
-  let gx = window.innerWidth * 0.5, gy = window.innerHeight * 0.35, glowRaf = false;
+  let gx = window.innerWidth * 0.5, gy = window.innerHeight * 0.34, glowRaf = false;
   let activeCard = null;
   function updateGlow() {
     glowRaf = false;
     glowEl.style.transform = `translate3d(${gx.toFixed(1)}px, ${gy.toFixed(1)}px, 0)`;
-    glowEl.classList.add("on");
+    glowEl.style.opacity = "0.92";
   }
   function onPointer(clientX, clientY, target) {
     gx = clientX; gy = clientY;
@@ -1172,15 +1173,16 @@
       activeCard = null;
     }
   }
-  window.addEventListener("pointermove", e => onPointer(e.clientX, e.clientY, e.target), { passive: true });
-  window.addEventListener("touchmove", e => {
-    const t = e.touches && e.touches[0];
-    if (t) onPointer(t.clientX, t.clientY, e.target);
-  }, { passive: true });
-  window.addEventListener("pointerleave", () => {
-    glowEl.classList.remove("on");
-    if (activeCard) { activeCard.style.setProperty("--cg", "0"); activeCard = null; }
-  });
+  ["pointerdown", "pointermove"].forEach(ev =>
+    window.addEventListener(ev, e => onPointer(e.clientX, e.clientY, e.target), { passive: true })
+  );
+  ["touchstart", "touchmove"].forEach(ev =>
+    window.addEventListener(ev, e => {
+      const t = e.touches && e.touches[0];
+      if (t) onPointer(t.clientX, t.clientY, e.target);
+    }, { passive: true })
+  );
+  updateGlow();
 
   /* -------- Scroll Reveals -------- */
   const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
