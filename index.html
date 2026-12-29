@@ -49,19 +49,21 @@
     transition: background 0.8s var(--ease);
   }
 
-  /* Volumetric floating light orbs behind glass */
+  /* Volumetric floating light orbs behind glass (GPU-tuned) */
   .orb {
     position: fixed;
     border-radius: 50%;
-    filter: blur(120px);
+    filter: blur(72px);
     pointer-events: none;
     z-index: 0;
-    transition: background 0.9s var(--ease);
+    will-change: transform;
+    contain: strict;
+    transition: background 0.8s var(--ease);
   }
-  .orb-a { width: min(58vw, 560px); height: min(58vw, 560px); top: -120px; left: -100px; background: var(--glow-a); animation: floatA 18s ease-in-out infinite alternate; }
-  .orb-b { width: min(50vw, 500px); height: min(50vw, 500px); bottom: 4%; right: -120px; background: var(--glow-b); animation: floatB 22s ease-in-out infinite alternate; }
-  @keyframes floatA { from { transform: translate(0,0) scale(1); } to { transform: translate(70px, 60px) scale(1.14); } }
-  @keyframes floatB { from { transform: translate(0,0) scale(1); } to { transform: translate(-60px, -45px) scale(1.1); } }
+  .orb-a { width: min(56vw, 520px); height: min(56vw, 520px); top: -110px; left: -90px; background: var(--glow-a); animation: floatA 22s ease-in-out infinite alternate; }
+  .orb-b { width: min(46vw, 440px); height: min(46vw, 440px); bottom: 6%; right: -100px; background: var(--glow-b); animation: floatB 26s ease-in-out infinite alternate; }
+  @keyframes floatA { from { transform: translate3d(0,0,0); } to { transform: translate3d(48px, 40px, 0); } }
+  @keyframes floatB { from { transform: translate3d(0,0,0); } to { transform: translate3d(-44px, -34px, 0); } }
 
   /* Full-bleed wind-tunnel canvas */
   #wind {
@@ -71,24 +73,24 @@
     height: 100%;
     pointer-events: none;
     z-index: 1;
-    opacity: 0.82;
+    opacity: 0.75;
+    will-change: transform;
   }
 
-  /* Liquid glass surface primitive */
+  /* Liquid glass surface primitive (60fps mobile GPU tuned) */
   .glass {
     position: relative;
-    background: linear-gradient(145deg, rgba(255,255,255,0.085) 0%, var(--glass) 48%, rgba(8,12,20,0.56) 100%);
-    backdrop-filter: blur(28px) saturate(165%);
-    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    background: linear-gradient(145deg, rgba(255,255,255,0.09) 0%, var(--glass) 48%, rgba(8,12,20,0.62) 100%);
+    backdrop-filter: blur(10px) saturate(140%);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
     border: 1px solid var(--glass-border);
     border-radius: 24px;
     box-shadow:
-      0 26px 65px rgba(0, 0, 0, 0.58),
-      inset 0 1px 0 rgba(255, 255, 255, 0.24),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+      0 18px 42px rgba(0, 0, 0, 0.48),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
     overflow: hidden;
-    transform-style: preserve-3d;
-    transition: border-color 0.35s ease, transform 0.2s ease-out, box-shadow 0.35s ease;
+    contain: layout paint;
+    transition: border-color 0.25s ease, transform 0.2s ease-out;
   }
   .glass::before {
     content: "";
@@ -190,8 +192,8 @@
   .stage-img {
     width: 100%; height: 100%; object-fit: cover; object-position: center 54%; display: block;
     filter: var(--car-filter);
-    transition: filter 0.7s var(--ease), transform 0.6s var(--ease);
-    animation: levitate 8s ease-in-out infinite;
+    transition: filter 0.5s var(--ease);
+    transform: translateZ(0) scale(1.02);
   }
   @keyframes levitate { 0%,100%{transform:scale(1.03) translateY(0);} 50%{transform:scale(1.05) translateY(-6px);} }
   .stage-img-wrap::after {
@@ -359,13 +361,45 @@
 
   @keyframes rise { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
 
+  /* Horizontal swipeable rail utility */
+  .h-scroll {
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    touch-action: pan-x pan-y;
+    padding-bottom: 6px;
+  }
+  .h-scroll::-webkit-scrollbar { display: none; }
+
   @media (max-width: 860px) {
     .nav-links { display: none; }
-    .kpi-row { grid-template-columns: repeat(2, 1fr); margin-top: 12px; padding: 0; }
-    .pill-grid { grid-template-columns: repeat(2, 1fr); }
+    .kpi-row {
+      display: flex; flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x mandatory;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 10px;
+      margin-top: 12px; padding: 0 2px 6px;
+    }
+    .kpi-row::-webkit-scrollbar { display: none; }
+    .kpi-row .kpi { flex: 0 0 46%; scroll-snap-align: start; backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(12,18,30,0.88); }
+
+    .pill-grid {
+      display: flex; flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x mandatory;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 10px; padding-bottom: 6px;
+    }
+    .pill-grid::-webkit-scrollbar { display: none; }
+    .pill-grid .choice-card { flex: 0 0 64%; scroll-snap-align: start; backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(12,18,30,0.84); }
+
+    .gallery-grid {
+      display: flex; flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x mandatory;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 12px; padding-bottom: 8px;
+    }
+    .gallery-grid::-webkit-scrollbar { display: none; }
+    .gallery-grid .g-card { flex: 0 0 82%; scroll-snap-align: center; }
+
     .perf-grid, .eng-grid { grid-template-columns: 1fr; }
-    .gallery-grid { grid-template-columns: repeat(2, 1fr); }
     .eng-media { min-height: 240px; }
+    .glass { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .orb { filter: blur(55px); }
   }
 </style>
 </head>
@@ -618,25 +652,60 @@
   const gDot = document.getElementById("gDot");
   let sim = { wing: 10, height: 56, thr: 58 };
 
-  /* -------- 4-Zone Real FLAC/WAV Audio Engine (Qwen + Kiro-verified DSP) -------- */
-  // Signal chain: source -> zoneGain -> lowpassFilter -> softClipper -> masterGain -> destination
-  // Zones mapped across the 16s real BMW M4 GT3 FLAC clip:
-  //   0-25%   -> Idle / Cruise         (0.0s - 3.6s)
-  //   25-50%  -> Part-Load Pull        (3.6s - 7.4s)
-  //   50-75%  -> Hard Mid-Range        (7.4s - 11.4s)
-  //   75-100% -> WOT Sustain (loops continuously while held at 100%) (11.4s - 15.8s)
+  /* -------- Pre-baked Equal-Power 4-Zone Audio Engine (Kiro + Qwen + Final QA) -------- */
   const AUDIO_ZONES = [
-    { id: 0, label: "Zone 1: Idle / Cruise",  start: 0.4,  end: 4.0,  rateMin: 0.82, rateMax: 0.96, volMin: 0.36, volMax: 0.54 },
+    { id: 0, label: "Zone 1: Idle / Cruise",  start: 0.4,  end: 4.0,  rateMin: 0.84, rateMax: 0.96, volMin: 0.36, volMax: 0.54 },
     { id: 1, label: "Zone 2: Part-Load Pull", start: 4.0,  end: 8.0,  rateMin: 0.96, rateMax: 1.12, volMin: 0.54, volMax: 0.72 },
     { id: 2, label: "Zone 3: Hard Mid-Range", start: 8.0,  end: 12.0, rateMin: 1.10, rateMax: 1.28, volMin: 0.72, volMax: 0.88 },
     { id: 3, label: "Zone 4: WOT Sustain",    start: 11.8, end: 15.6, rateMin: 1.24, rateMax: 1.50, volMin: 0.88, volMax: 1.00 }
   ];
-  const HYST = 3; // +/-3% dead-band around 25 / 50 / 75% boundaries
+  const HYST = 3;
+  const XFADE_SEC = 0.22;
+  const ZONE_XFADE_SEC = 0.24;
+
+  function makeEqualPowerCurves(n = 128) {
+    const fadeIn = new Float32Array(n);
+    const fadeOut = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      fadeOut[i] = Math.cos(t * Math.PI * 0.5);
+      fadeIn[i] = Math.sin(t * Math.PI * 0.5);
+    }
+    return { fadeIn, fadeOut };
+  }
+  const CURVES = makeEqualPowerCurves(128);
+
+  // Pre-bake tail folded onto head using equal-power cos/sin -> sample-accurate zero-gap loop
+  function bakeSeamlessZoneBuffer(ctx, srcBuf, startSec, endSec, xfadeSec = XFADE_SEC) {
+    const sr = srcBuf.sampleRate;
+    const sIdx = Math.max(0, Math.floor(startSec * sr));
+    const eIdx = Math.min(srcBuf.length, Math.ceil(endSec * sr));
+    const span = eIdx - sIdx;
+    const xLen = Math.min(Math.floor(xfadeSec * sr), Math.floor(span * 0.25));
+    const outLen = Math.max(128, span - xLen);
+    const chCount = srcBuf.numberOfChannels;
+    const out = ctx.createBuffer(chCount, outLen, sr);
+    for (let ch = 0; ch < chCount; ch++) {
+      const src = srcBuf.getChannelData(ch);
+      const dst = out.getChannelData(ch);
+      // Crossfade last xLen tail samples onto first xLen head samples
+      for (let i = 0; i < xLen; i++) {
+        const t = i / Math.max(1, xLen - 1);
+        const fadeOut = Math.cos(t * Math.PI * 0.5);
+        const fadeIn = Math.sin(t * Math.PI * 0.5);
+        dst[i] = src[eIdx - xLen + i] * fadeOut + src[sIdx + i] * fadeIn;
+      }
+      for (let i = xLen; i < outLen; i++) {
+        dst[i] = src[sIdx + i];
+      }
+    }
+    return out;
+  }
 
   let actx = null, osc = null, synthGain = null, soundOn = false;
-  let audioBuf = null, bufSrc = null, bufGain = null;
+  let audioBuf = null, zoneBuffers = [], bufSrc = null, bufGain = null;
   let lpFilter = null, clipper = null, masterGain = null;
-  let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0;
+  let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0, zoneStartTime = 0;
   let usingRealAudio = false;
   let realAudioUrl = "assets/m4_gt3_v3.flac";
   const audioStatus = document.getElementById("audioStatus");
@@ -656,8 +725,8 @@
     if (lpFilter && clipper && masterGain) return;
     lpFilter = actx.createBiquadFilter();
     lpFilter.type = "lowpass";
-    lpFilter.frequency.value = 2800;
-    lpFilter.Q.value = 0.9;
+    lpFilter.frequency.value = 3200;
+    lpFilter.Q.value = 0.85;
 
     clipper = actx.createWaveShaper();
     clipper.curve = makeSoftClipCurve(0);
@@ -681,11 +750,12 @@
       usingRealAudio = true;
       const scale = audioBuf.duration / 16.0;
       const base = [[0.4, 4.0], [4.0, 8.0], [8.0, 12.0], [11.8, 15.6]];
-      AUDIO_ZONES.forEach((z, idx) => {
+      zoneBuffers = AUDIO_ZONES.map((z, idx) => {
         z.start = Math.min(audioBuf.duration - 0.5, base[idx][0] * scale);
-        z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.4, base[idx][1] * scale));
+        z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.8, base[idx][1] * scale));
+        return bakeSeamlessZoneBuffer(actx, audioBuf, z.start, z.end, XFADE_SEC);
       });
-      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, 4-zone DSP ready)`;
+      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, 4-zone baked equal-power loop ready)`;
       return true;
     } catch {
       return false;
@@ -695,7 +765,7 @@
   fetch(realAudioUrl, { method: "HEAD" }).then(r => {
     if (r.ok) {
       usingRealAudio = true;
-      audioStatus.textContent = "Audio source: pure m4_gt3_v3.flac (4-zone DSP, zero afftdn artifacts)";
+      audioStatus.textContent = "Audio source: pure m4_gt3_v3.flac (seamless equal-power 4-zone ready)";
     }
   }).catch(() => {});
 
@@ -703,16 +773,14 @@
     const f = ev.target.files && ev.target.files[0];
     if (!f) return;
     realAudioUrl = URL.createObjectURL(f);
-    audioBuf = null;
+    audioBuf = null; zoneBuffers = [];
     stopAllAudio();
     const ok = await loadRealBuffer(realAudioUrl, f.name);
     if (ok && soundOn) syncAudioToThrottle(+thrS.value, Math.round(1200 + (+thrS.value / 100) * (curMode.redline - 1200)));
   });
 
   function resolveZoneWithHysteresis(thr) {
-    if (currentZoneIdx < 0) {
-      return thr < 25 ? 0 : thr < 50 ? 1 : thr < 75 ? 2 : 3;
-    }
+    if (currentZoneIdx < 0) return thr < 25 ? 0 : thr < 50 ? 1 : thr < 75 ? 2 : 3;
     let z = currentZoneIdx;
     while (z < 3 && thr >= (z + 1) * 25 + HYST) z++;
     while (z > 0 && thr < z * 25 - HYST) z--;
@@ -724,44 +792,53 @@
       const s = bufSrc, g = bufGain;
       bufSrc = null; bufGain = null;
       if (g && actx) {
-        g.gain.cancelScheduledValues(actx.currentTime);
-        g.gain.setTargetAtTime(0.0001, actx.currentTime, 0.03);
+        const now = actx.currentTime;
+        try { g.gain.cancelScheduledValues(now); g.gain.setTargetAtTime(0.0001, now, 0.03); } catch {}
       }
-      setTimeout(() => { try { s.stop(); s.disconnect(); } catch {} }, 180);
+      setTimeout(() => { try { s.stop(); s.disconnect(); } catch {} }, 220);
     }
     if (osc) { try { osc.stop(); osc.disconnect(); } catch {} osc = null; }
     currentZoneIdx = -1;
   }
 
-  function startZone(zIdx) {
-    if (!audioBuf || !actx || !soundOn) return;
+  function startZone(zIdx, targetVol) {
+    if (!zoneBuffers[zIdx] || !actx || !soundOn) return;
     ensureDspBus();
-    const z = AUDIO_ZONES[zIdx];
-    const now = actx.currentTime;
+    const now = actx.currentTime + 0.015;
+    const zBuf = zoneBuffers[zIdx];
     const oldSrc = bufSrc, oldGain = bufGain;
 
     const src = actx.createBufferSource();
-    src.buffer = audioBuf;
+    src.buffer = zBuf;
     src.loop = true;
-    src.loopStart = z.start;
-    src.loopEnd = z.end;
 
     const g = actx.createGain();
-    g.gain.setValueAtTime(0.001, now);
+    g.gain.setValueAtTime(0.0001, now);
+    const inCurve = CURVES.fadeIn.map(v => Math.max(0.0001, v * targetVol));
+    g.gain.setValueCurveAtTime(inCurve, now, ZONE_XFADE_SEC);
+
     src.connect(g);
     g.connect(lpFilter);
-    src.start(now, z.start);
+
+    // Phase-coherent offset so entering mid-pull stays continuous
+    const offset = currentZoneIdx >= 0 ? ((now - zoneStartTime) % zBuf.duration) : 0;
+    src.start(now, Math.max(0, offset));
 
     if (oldGain) {
-      oldGain.gain.cancelScheduledValues(now);
-      oldGain.gain.setTargetAtTime(0.0001, now, 0.045);
+      const curV = Math.max(0.0001, oldGain.gain.value || targetVol);
+      const outCurve = CURVES.fadeOut.map(v => Math.max(0.0001, v * curV));
+      try {
+        oldGain.gain.cancelScheduledValues(now);
+        oldGain.gain.setValueCurveAtTime(outCurve, now, ZONE_XFADE_SEC);
+      } catch {}
     }
     if (oldSrc) {
-      setTimeout(() => { try { oldSrc.stop(); oldSrc.disconnect(); } catch {} }, 220);
+      setTimeout(() => { try { oldSrc.stop(); oldSrc.disconnect(); } catch {} }, Math.ceil((ZONE_XFADE_SEC + 0.1) * 1000));
     }
 
     bufSrc = src;
     bufGain = g;
+    zoneStartTime = now - offset;
     currentZoneIdx = zIdx;
   }
 
@@ -770,36 +847,36 @@
     lastThr = thr;
     if (!soundOn || !actx) return;
 
-    if (usingRealAudio && audioBuf && lpFilter && clipper && masterGain) {
+    if (usingRealAudio && zoneBuffers.length === 4 && lpFilter && clipper && masterGain) {
       const now = actx.currentTime;
       const zIdx = resolveZoneWithHysteresis(thr);
       const z = AUDIO_ZONES[zIdx];
       const localT = Math.max(0, Math.min(1, (thr - zIdx * 25) / 25));
+      const vol = z.volMin + (z.volMax - z.volMin) * localT;
 
-      if (zIdx !== currentZoneIdx) startZone(zIdx);
+      if (zIdx !== currentZoneIdx) {
+        startZone(zIdx, vol);
+      } else if (bufGain) {
+        bufGain.gain.setTargetAtTime(vol, now, 0.06);
+      }
 
-      // Open lowpass filter smoothly from 900Hz (0%) -> 9500Hz (100%)
       const cutoff = 900 + Math.pow(thr / 100, 1.35) * 8600;
       lpFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
 
-      // Subtle soft-clip saturation only above 80% throttle
-      const drive = thr > 80 ? ((thr - 80) / 20) * 1.6 : 0;
+      const drive = thr > 80 ? ((thr - 80) / 20) * 1.4 : 0;
       clipper.curve = makeSoftClipCurve(drive);
 
-      // Sharp liftoff/downshift burble dip (>20% drop)
       if (drop > 20 && now > burbleCooldown) {
         burbleCooldown = now + 0.35;
         masterGain.gain.cancelScheduledValues(now);
-        masterGain.gain.setTargetAtTime(0.55, now, 0.025);
-        masterGain.gain.setTargetAtTime(0.95, now + 0.09, 0.07);
+        masterGain.gain.setTargetAtTime(0.62, now, 0.03);
+        masterGain.gain.setTargetAtTime(0.95, now + 0.10, 0.08);
       }
 
       const rate = z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, (rpm / 7500) * 0.55);
-      const vol = z.volMin + (z.volMax - z.volMin) * localT;
-      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.06);
-      if (bufGain) bufGain.gain.setTargetAtTime(vol, now, 0.05);
+      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.065);
 
-      audioStatus.textContent = `LIVE • ${z.label} | ${rate.toFixed(2)}x | LPF ${Math.round(cutoff)}Hz | ${z.start.toFixed(1)}–${z.end.toFixed(1)}s`;
+      audioStatus.textContent = `LIVE • ${z.label} | ${rate.toFixed(2)}x | Equal-Power Loop`;
     } else if (osc) {
       osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
     }
@@ -885,20 +962,21 @@
   document.getElementById("resetBtn").addEventListener("click", () => { stopPull(); wingS.value = 10; heightS.value = 56; thrS.value = 58; updateSim(); });
   updateSim();
 
-  /* -------- Wind-Tunnel Canvas -------- */
+  /* -------- Wind-Tunnel Canvas (60fps mobile GPU tuned) -------- */
   const c = document.getElementById("wind");
   const ctx = c.getContext("2d");
   let px = -999, py = -999;
+  const isMobile = window.innerWidth < 860;
   function rs() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     c.width = window.innerWidth * dpr; c.height = window.innerHeight * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  window.addEventListener("resize", rs); rs();
+  window.addEventListener("resize", rs, { passive: true }); rs();
   window.addEventListener("pointermove", e => { px = e.clientX; py = e.clientY; }, { passive: true });
-  const lines = Array.from({ length: window.innerWidth < 768 ? 55 : 95 }, () => ({
+  const lines = Array.from({ length: isMobile ? 28 : 64 }, () => ({
     x: Math.random() * window.innerWidth, y: Math.random() * window.innerHeight,
-    len: 36 + Math.random() * 96, spd: 0.75 + Math.random() * 1.4, a: 0.16 + Math.random() * 0.34
+    len: 34 + Math.random() * 76, spd: 0.7 + Math.random() * 1.25, a: 0.16 + Math.random() * 0.30
   }));
   function loop() {
     const w = window.innerWidth, h = window.innerHeight;
