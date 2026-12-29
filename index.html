@@ -447,7 +447,7 @@
             <label class="btn" style="cursor:pointer;">Load .FLAC / .WAV<input id="audioFile" type="file" accept="audio/*,.flac,.wav,.mp3" hidden /></label>
             <button class="btn" id="resetBtn">Reset</button>
           </div>
-          <div style="margin-top:10px;font-family:var(--mono);font-size:10.5px;color:var(--muted);" id="audioStatus">Audio source: built-in synth (auto-detects assets/m4_gt3.flac or pick a local .flac file)</div>
+          <div style="margin-top:10px;font-family:var(--mono);font-size:10.5px;color:var(--muted);" id="audioStatus">Audio source: built-in synth (auto-detects assets/m4_gt3_v2.flac or pick a local .flac file)</div>
 
           <div class="metrics-2x2">
             <div class="mini-glass"><div class="k-label">Downforce</div><div class="k-val" id="dfOut">652<span>KG</span></div></div>
@@ -638,7 +638,7 @@
   let lpFilter = null, clipper = null, masterGain = null;
   let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0;
   let usingRealAudio = false;
-  let realAudioUrl = "assets/m4_gt3.flac";
+  let realAudioUrl = "assets/m4_gt3_v2.flac";
   const audioStatus = document.getElementById("audioStatus");
   const soundBtn = document.getElementById("soundBtn");
 
@@ -674,7 +674,7 @@
   async function loadRealBuffer(url, label) {
     try {
       ensureDspBus();
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) return false;
       const arr = await res.arrayBuffer();
       audioBuf = await actx.decodeAudioData(arr);
@@ -695,7 +695,7 @@
   fetch(realAudioUrl, { method: "HEAD" }).then(r => {
     if (r.ok) {
       usingRealAudio = true;
-      audioStatus.textContent = "Audio source: real assets/m4_gt3.flac (4-zone DSP + hysteresis ready)";
+      audioStatus.textContent = "Audio source: clean de-screeched m4_gt3_v2.flac (4-zone DSP + hysteresis ready)";
     }
   }).catch(() => {});
 
@@ -812,7 +812,7 @@
       ensureDspBus();
       if (actx.state === "suspended") await actx.resume();
       if (usingRealAudio) {
-        if (!audioBuf) await loadRealBuffer(realAudioUrl, "assets/m4_gt3.flac");
+        if (!audioBuf) await loadRealBuffer(realAudioUrl, "assets/m4_gt3_v2.flac");
         if (audioBuf) {
           syncAudioToThrottle(+thrS.value, Math.round(1200 + (+thrS.value / 100) * (curMode.redline - 1200)));
           return;
