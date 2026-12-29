@@ -618,51 +618,146 @@
   const gDot = document.getElementById("gDot");
   let sim = { wing: 10, height: 56, thr: 58 };
 
-  /* -------- Real FLAC/WAV Audio + Fallback Synth -------- */
+  /* -------- 4-Zone Real FLAC/WAV Audio Engine (Gapless Web Audio Loop) -------- */
+  // Zones mapped across the 16s real BMW M4 GT3 FLAC clip:
+  //   0-25%  -> Idle / Cruise
+  //   25-50% -> Part-Load Pull
+  //   50-75% -> Hard Mid-Range
+  //   75-100%-> Full-Load WOT Acceleration (loops continuously while held at 100%)
+  const AUDIO_ZONES = [
+    { id: 0, label: "Zone 1: Idle / Cruise", start: 0.0,  end: 3.6,  rateMin: 0.78, rateMax: 0.94, volMin: 0.32, volMax: 0.50 },
+    { id: 1, label: "Zone 2: Part-Load Pull", start: 3.6,  end: 7.4,  rateMin: 0.94, rateMax: 1.12, volMin: 0.50, volMax: 0.70 },
+    { id: 2, label: "Zone 3: Hard Mid-Range", start: 7.4,  end: 11.4, rateMin: 1.10, rateMax: 1.32, volMin: 0.70, volMax: 0.88 },
+    { id: 3, label: "Zone 4: WOT Sustain",    start: 11.4, end: 15.8, rateMin: 1.26, rateMax: 1.62, volMin: 0.88, volMax: 1.00 }
+  ];
+
   let actx = null, osc = null, gain = null, soundOn = false;
-  let realAudio = new Audio();
-  realAudio.loop = true;
-  realAudio.preload = "auto";
+  let audioBuf = null, bufSrc = null, bufGain = null;
+  let currentZoneIdx = -1;
   let usingRealAudio = false;
+  let realAudioUrl = "assets/m4_gt3.flac";
   const audioStatus = document.getElementById("audioStatus");
   const soundBtn = document.getElementById("soundBtn");
 
-  // Auto-detect real assets/m4_gt3.flac if deployed
-  fetch("assets/m4_gt3.flac", { method: "HEAD" }).then(r => {
-    if (r.ok) {
-      realAudio.src = "assets/m4_gt3.flac";
+  async function loadRealBuffer(url, label) {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const arr = await res.arrayBuffer();
+      audioBuf = await actx.decodeAudioData(arr);
       usingRealAudio = true;
-      audioStatus.textContent = "Audio source: real assets/m4_gt3.flac (ready)";
+      // Scale zone bounds proportionally if user loads a custom-length file
+      const scale = audioBuf.duration / 16.0;
+      AUDIO_ZONES.forEach((z, idx) => {
+        const base = [[0, 3.6], [3.6, 7.4], [7.4, 11.4], [11.4, 15.8]][idx];
+        z.start = Math.min(audioBuf.duration - 0.5, base[0] * scale);
+        z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.4, base[1] * scale));
+      });
+      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, 4-zone gapless loop ready)`;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Probe real assets/m4_gt3.flac silently on load (decodes on user click)
+  fetch(realAudioUrl, { method: "HEAD" }).then(r => {
+    if (r.ok) {
+      usingRealAudio = true;
+      audioStatus.textContent = "Audio source: real assets/m4_gt3.flac (4-zone throttle sync ready)";
     }
   }).catch(() => {});
 
-  document.getElementById("audioFile").addEventListener("change", (ev) => {
+  document.getElementById("audioFile").addEventListener("change", async (ev) => {
     const f = ev.target.files && ev.target.files[0];
     if (!f) return;
-    realAudio.src = URL.createObjectURL(f);
-    usingRealAudio = true;
-    audioStatus.textContent = `Audio source: ${f.name} (real file loaded — press Sound: On)`;
+    realAudioUrl = URL.createObjectURL(f);
+    audioBuf = null;
+    stopAllAudio();
+    const ok = await loadRealBuffer(realAudioUrl, f.name);
+    if (ok && soundOn) startZone(getZoneIdx(+thrS.value));
   });
 
-  soundBtn.addEventListener("click", () => {
+  function getZoneIdx(thr) {
+    if (thr < 25) return 0;
+    if (thr < 50) return 1;
+    if (thr < 75) return 2;
+    return 3;
+  }
+
+  function stopAllAudio() {
+    if (bufSrc) { try { bufSrc.stop(); bufSrc.disconnect(); } catch {} bufSrc = null; }
+    if (osc) { try { osc.stop(); osc.disconnect(); } catch {} osc = null; }
+    currentZoneIdx = -1;
+  }
+
+  function startZone(zIdx) {
+    if (!audioBuf || !actx || !soundOn) return;
+    const z = AUDIO_ZONES[zIdx];
+    const now = actx.currentTime;
+    const oldSrc = bufSrc;
+    const oldGain = bufGain;
+
+    const src = actx.createBufferSource();
+    src.buffer = audioBuf;
+    src.loop = true;
+    src.loopStart = z.start;
+    src.loopEnd = z.end;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    src.connect(g);
+    g.connect(actx.destination);
+    src.start(now, z.start);
+
+    // Crossfade out old zone cleanly for click-free sustain transitions
+    if (oldGain) oldGain.gain.setTargetAtTime(0.001, now, 0.04);
+    if (oldSrc) setTimeout(() => { try { oldSrc.stop(); oldSrc.disconnect(); } catch {} }, 180);
+
+    bufSrc = src;
+    bufGain = g;
+    currentZoneIdx = zIdx;
+  }
+
+  function syncAudioToThrottle(thr, rpm) {
+    if (!soundOn || !actx) return;
+    if (usingRealAudio && audioBuf) {
+      const zIdx = getZoneIdx(thr);
+      const z = AUDIO_ZONES[zIdx];
+      const localT = Math.max(0, Math.min(1, (thr - zIdx * 25) / 25));
+      if (zIdx !== currentZoneIdx) startZone(zIdx);
+      const rate = z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, rpm / 7500 * 0.5);
+      const vol = z.volMin + (z.volMax - z.volMin) * localT;
+      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, actx.currentTime, 0.06);
+      if (bufGain) bufGain.gain.setTargetAtTime(vol, actx.currentTime, 0.05);
+      audioStatus.textContent = `LIVE • ${z.label} | ${rate.toFixed(2)}x | looping ${z.start.toFixed(1)}s–${z.end.toFixed(1)}s`;
+    } else if (osc) {
+      osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
+    }
+  }
+
+  soundBtn.addEventListener("click", async () => {
     if (!soundOn) {
       soundOn = true;
       soundBtn.textContent = "Sound: On";
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === "suspended") await actx.resume();
       if (usingRealAudio) {
-        realAudio.play().catch(() => {});
-      } else {
-        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-        osc = actx.createOscillator(); gain = actx.createGain();
-        osc.type = "sawtooth"; gain.gain.value = 0.025;
-        const filt = actx.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 460;
-        osc.connect(filt); filt.connect(gain); gain.connect(actx.destination);
-        osc.start();
+        if (!audioBuf) await loadRealBuffer(realAudioUrl, "assets/m4_gt3.flac");
+        if (audioBuf) {
+          syncAudioToThrottle(+thrS.value, Math.round(1200 + (+thrS.value / 100) * (curMode.redline - 1200)));
+          return;
+        }
       }
+      osc = actx.createOscillator(); gain = actx.createGain();
+      osc.type = "sawtooth"; gain.gain.value = 0.025;
+      const filt = actx.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 460;
+      osc.connect(filt); filt.connect(gain); gain.connect(actx.destination);
+      osc.start();
     } else {
       soundOn = false;
       soundBtn.textContent = "Sound: Off";
-      if (usingRealAudio) { try { realAudio.pause(); } catch {} }
-      if (osc) { try { osc.stop(); } catch {} osc = null; }
+      stopAllAudio();
     }
   });
 
@@ -699,14 +794,7 @@
     gDot.style.transform = `translate(calc(-50% + ${gx.toFixed(1)}px), calc(-50% + ${gy.toFixed(1)}px))`;
     document.getElementById("gText").textContent = `${gLon}G ACCEL`;
 
-    if (soundOn) {
-      if (usingRealAudio) {
-        realAudio.playbackRate = Math.max(0.65, Math.min(2.0, 0.75 + (rpm / 7500) * 1.15));
-        realAudio.volume = Math.max(0.25, Math.min(1, 0.35 + (thr / 100) * 0.65));
-      } else if (osc) {
-        osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
-      }
-    }
+    syncAudioToThrottle(thr, rpm);
   }
   [wingS, heightS, thrS].forEach(el => el.addEventListener("input", () => updateSim()));
   let pull = null;
