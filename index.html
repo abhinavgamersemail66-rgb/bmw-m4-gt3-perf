@@ -502,7 +502,7 @@
             <label class="btn" style="cursor:pointer;">Load .FLAC / .WAV<input id="audioFile" type="file" accept="audio/*,.flac,.wav,.mp3" hidden /></label>
             <button class="btn" id="resetBtn">Reset</button>
           </div>
-          <div style="margin-top:10px;font-family:var(--mono);font-size:10.5px;color:var(--muted);" id="audioStatus">Audio source: pure m4_idle_v4.flac (starting rev only, zero tyres) + continuous I6 accel</div>
+          <div style="margin-top:10px;font-family:var(--mono);font-size:10.5px;color:var(--muted);" id="audioStatus">Audio source: Kiro+Qwen P58/S58 Inline-6 Twin-Turbo DSP (zero loops, zero clip)</div>
 
           <div class="metrics-2x2">
             <div class="mini-glass"><div class="k-label">Downforce</div><div class="k-val" id="dfOut">652<span>KG</span></div></div>
@@ -673,155 +673,182 @@
   const gDot = document.getElementById("gDot");
   let sim = { wing: 10, height: 56, thr: 58 };
 
-  /* -------- Clean Starting Rev FLAC + Continuous I6 Acceleration Engine -------- */
-  const XFADE_SEC = 0.18;
-
-  function bakeSeamlessBuffer(ctx, srcBuf, xfadeSec = XFADE_SEC) {
-    const sr = srcBuf.sampleRate;
-    const span = srcBuf.length;
-    const xLen = Math.min(Math.floor(xfadeSec * sr), Math.floor(span * 0.2));
-    const outLen = Math.max(128, span - xLen);
-    const chCount = srcBuf.numberOfChannels;
-    const out = ctx.createBuffer(chCount, outLen, sr);
-    for (let ch = 0; ch < chCount; ch++) {
-      const src = srcBuf.getChannelData(ch);
-      const dst = out.getChannelData(ch);
-      for (let i = 0; i < xLen; i++) {
-        const t = i / Math.max(1, xLen - 1);
-        dst[i] = src[span - xLen + i] * Math.cos(t * Math.PI * 0.5) + src[i] * Math.sin(t * Math.PI * 0.5);
-      }
-      for (let i = xLen; i < outLen; i++) dst[i] = src[i];
-    }
-    return out;
-  }
-
-  let actx = null, soundOn = false;
-  let idleBuf = null, idleSrc = null, idleGain = null;
-  let lpFilter = null, masterGain = null;
-  let droneOscs = [], droneGain = null, roarSrc = null, roarFilter = null, roarGain = null;
-  let usingRealAudio = false, realAudioUrl = "assets/m4_idle_v4.flac?v=4";
+  /* -------- Kiro + Qwen Hardened BMW S58/P58 Inline-6 Twin-Turbo DSP Engine -------- */
+  // Signal chain: [saw1 + saw2 + saw3 (individual pre-gains)] -> WaveShaper warmth -> Bandpass exhaust -> Lowpass smooth
+  //             + turbo spool whistle (>3800 RPM) + 55Hz liftoff burble -> DynamicsCompressor limiter -> masterGain -> out
+  let actx = null, soundOn = false, s58 = null, customBuf = null, customSrc = null;
+  let usingCustomFile = false;
   const audioStatus = document.getElementById("audioStatus");
   const soundBtn = document.getElementById("soundBtn");
 
-  function ensureDspBus() {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    if (lpFilter && masterGain) return;
-    lpFilter = actx.createBiquadFilter();
-    lpFilter.type = "lowpass";
-    lpFilter.frequency.value = 6000;
-    lpFilter.Q.value = 0.7;
-    masterGain = actx.createGain();
-    masterGain.gain.value = 0.92;
-    lpFilter.connect(masterGain);
-    masterGain.connect(actx.destination);
+  function makeWarmCurve(k = 2.6) {
+    const n = 512, c = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      c[i] = Math.tanh(k * x) / Math.tanh(k);
+    }
+    return c;
   }
 
-  function startCombustionLayers() {
-    if (!actx || droneOscs.length) return;
-    droneGain = actx.createGain();
-    droneGain.gain.value = 0.0001;
-    const specs = [["sawtooth", 116.7, 0.22], ["triangle", 350, 0.14], ["sine", 700, 0.06]];
-    droneOscs = specs.map(([type, freq, amp]) => {
-      const o = actx.createOscillator(), g = actx.createGain();
-      o.type = type; o.frequency.value = freq; g.gain.value = amp;
-      o.connect(g); g.connect(droneGain); o.start();
+  function createS58Engine(ctx, dest) {
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0.0001;
+
+    // Qwen safeguard: DynamicsCompressor limiter prevents clipping at 7500 RPM + turbo spool
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -10;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.12;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeWarmCurve(2.4);
+    shaper.oversample = "2x";
+
+    const exhaustBP = ctx.createBiquadFilter();
+    exhaustBP.type = "bandpass";
+    exhaustBP.frequency.value = 340;
+    exhaustBP.Q.value = 1.25;
+
+    const warmLP = ctx.createBiquadFilter();
+    warmLP.type = "lowpass";
+    warmLP.frequency.value = 3400;
+    warmLP.Q.value = 0.7;
+
+    // Individual pre-gains (Qwen clipping fix)
+    const oscDefs = [
+      ["sawtooth", 0.36],
+      ["sawtooth", 0.16],
+      ["sawtooth", 0.24],
+    ];
+    const oscs = oscDefs.map(([type, gainVal]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type; g.gain.value = gainVal;
+      o.connect(g); g.connect(shaper);
       return o;
     });
-    droneGain.connect(lpFilter);
 
-    const nLen = actx.sampleRate * 2;
-    const nBuf = actx.createBuffer(1, nLen, actx.sampleRate);
-    const nd = nBuf.getChannelData(0);
-    for (let i = 0; i < nLen; i++) nd[i] = Math.random() * 2 - 1;
-    roarSrc = actx.createBufferSource();
-    roarSrc.buffer = nBuf; roarSrc.loop = true;
-    roarFilter = actx.createBiquadFilter();
-    roarFilter.type = "bandpass"; roarFilter.frequency.value = 380; roarFilter.Q.value = 1.2;
-    roarGain = actx.createGain(); roarGain.gain.value = 0.0001;
-    roarSrc.connect(roarFilter); roarFilter.connect(roarGain); roarGain.connect(lpFilter);
-    roarSrc.start();
-  }
+    // Turbo spool whistle (>3800 RPM)
+    const turboOsc = ctx.createOscillator(), turboGain = ctx.createGain();
+    turboOsc.type = "sine"; turboOsc.frequency.value = 5800;
+    turboGain.gain.value = 0;
 
-  async function loadIdleBuffer(url, label) {
-    try {
-      ensureDspBus();
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) return false;
-      const decoded = await actx.decodeAudioData(await res.arrayBuffer());
-      idleBuf = bakeSeamlessBuffer(actx, decoded, XFADE_SEC);
-      usingRealAudio = true;
-      audioStatus.textContent = `Audio source: ${label} (${idleBuf.duration.toFixed(1)}s clean start/rev ready)`;
-      return true;
-    } catch { return false; }
-  }
+    // Liftoff burble (55 Hz exhaust pop/rumble on sharp RPM drop)
+    const burbleOsc = ctx.createOscillator(), burbleGain = ctx.createGain();
+    burbleOsc.type = "sawtooth"; burbleOsc.frequency.value = 55;
+    burbleGain.gain.value = 0;
 
-  function startIdleLoop() {
-    if (!idleBuf || !actx || idleSrc) return;
-    ensureDspBus();
-    idleSrc = actx.createBufferSource();
-    idleSrc.buffer = idleBuf;
-    idleSrc.loop = true;
-    idleGain = actx.createGain();
-    idleGain.gain.value = 0.0001;
-    idleSrc.connect(idleGain);
-    idleGain.connect(lpFilter);
-    idleSrc.start(actx.currentTime);
+    shaper.connect(exhaustBP);
+    exhaustBP.connect(warmLP);
+    warmLP.connect(limiter);
+    turboOsc.connect(turboGain); turboGain.connect(limiter);
+    burbleOsc.connect(burbleGain); burbleGain.connect(limiter);
+    limiter.connect(masterGain);
+    masterGain.connect(dest);
+
+    let prevRpm = 1150, lastT = ctx.currentTime;
+
+    return {
+      start() {
+        oscs.forEach(o => o.start());
+        turboOsc.start();
+        burbleOsc.start();
+      },
+      update(rpm, thr01) {
+        const t = ctx.currentTime, rT = 0.04;
+        const baseHz = Math.max(40, (rpm / 60) * 3); // True inline-6: 3 firing pulses / rev
+        oscs[0].frequency.setTargetAtTime(baseHz, t, rT);
+        oscs[1].frequency.setTargetAtTime(baseHz * 2, t, rT);
+        oscs[2].frequency.setTargetAtTime(baseHz * 0.994, t, rT); // warm twin-bank detune
+
+        exhaustBP.frequency.setTargetAtTime(240 + (rpm / 7500) * 660, t, rT);
+        exhaustBP.Q.setTargetAtTime(1.05 + thr01 * 0.85, t, rT); // capped <1.9 (Qwen harshness fix)
+        warmLP.frequency.setTargetAtTime(1800 + thr01 * 2600 + (rpm / 7500) * 900, t, rT);
+
+        const vol = 0.16 + thr01 * 0.36 + (rpm / 7500) * 0.28;
+        masterGain.gain.setTargetAtTime(Math.min(0.86, vol), t, rT);
+
+        const turboHz = 5600 + Math.max(0, (rpm - 3800) / 3700) * 4200;
+        turboOsc.frequency.setTargetAtTime(turboHz, t, rT);
+        const turboVol = rpm > 3800 ? ((rpm - 3800) / 3700) * 0.055 * Math.max(0.25, thr01) : 0;
+        turboGain.gain.setTargetAtTime(turboVol, t, rT);
+
+        const dt = Math.max(0.016, t - lastT);
+        const rpmDrop = (prevRpm - rpm) / dt;
+        const burble = rpmDrop > 1100 && rpm > 1900;
+        burbleGain.gain.setTargetAtTime(burble ? 0.14 : 0, t, burble ? 0.012 : 0.14);
+
+        prevRpm = rpm; lastT = t;
+      },
+      stop() {
+        const now = ctx.currentTime;
+        try { masterGain.gain.setTargetAtTime(0.0001, now, 0.06); } catch {}
+        setTimeout(() => {
+          oscs.forEach(o => { try { o.stop(); o.disconnect(); } catch {} });
+          try { turboOsc.stop(); turboOsc.disconnect(); } catch {}
+          try { burbleOsc.stop(); burbleOsc.disconnect(); } catch {}
+        }, 260);
+      }
+    };
   }
 
   function stopAllAudio() {
-    if (idleSrc) { try { idleSrc.stop(); idleSrc.disconnect(); } catch {} idleSrc = null; idleGain = null; }
-    droneOscs.forEach(o => { try { o.stop(); o.disconnect(); } catch {} });
-    droneOscs = []; droneGain = null;
-    if (roarSrc) { try { roarSrc.stop(); roarSrc.disconnect(); } catch {} roarSrc = null; roarGain = null; }
+    if (s58) { s58.stop(); s58 = null; }
+    if (customSrc) { try { customSrc.stop(); customSrc.disconnect(); } catch {} customSrc = null; }
   }
 
   document.getElementById("audioFile").addEventListener("change", async (ev) => {
     const f = ev.target.files && ev.target.files[0];
     if (!f) return;
-    realAudioUrl = URL.createObjectURL(f);
-    idleBuf = null; stopAllAudio();
-    const ok = await loadIdleBuffer(realAudioUrl, f.name);
-    if (ok && soundOn) { startIdleLoop(); startCombustionLayers(); syncAudioToThrottle(+thrS.value, currentLiveRpm); }
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    stopAllAudio();
+    try {
+      customBuf = await actx.decodeAudioData(await f.arrayBuffer());
+      usingCustomFile = true;
+      audioStatus.textContent = `Audio source: ${f.name} (custom file loaded)`;
+      if (soundOn) {
+        customSrc = actx.createBufferSource();
+        customSrc.buffer = customBuf; customSrc.loop = true;
+        customSrc.connect(actx.destination); customSrc.start();
+      }
+    } catch {
+      audioStatus.textContent = "Could not decode audio file — using S58 DSP";
+    }
   });
 
   function syncAudioToThrottle(thr, rpm) {
-    if (!soundOn || !actx || !lpFilter) return;
-    const now = actx.currentTime;
-    const prog = Math.max(0, Math.min(1, thr / 100));
-    const isIdle = thr <= 4;
-
-    if (idleGain && idleSrc) {
-      const targetIdleVol = isIdle ? 0.78 : Math.max(0.05, 0.55 * (1 - prog * 0.9));
-      idleGain.gain.setTargetAtTime(targetIdleVol, now, 0.08);
-      const idleRate = isIdle ? 0.92 + ((rpm - 1100) / 4000) * 0.18 : 1.05;
-      idleSrc.playbackRate.setTargetAtTime(Math.max(0.82, Math.min(1.18, idleRate)), now, 0.06);
+    if (!soundOn || !actx) return;
+    const thr01 = Math.max(0, Math.min(1, thr / 100));
+    if (usingCustomFile && customSrc) {
+      customSrc.playbackRate.setTargetAtTime(0.78 + (rpm / 7500) * 0.9, actx.currentTime, 0.05);
+      audioStatus.textContent = `LIVE • Custom File | ${Math.round(rpm).toLocaleString()} RPM`;
+      return;
     }
-
-    const crankHz = Math.max(24, Math.min(130, rpm / 60));
-    if (droneOscs.length === 3) {
-      droneOscs[0].frequency.setTargetAtTime(crankHz, now, 0.05);
-      droneOscs[1].frequency.setTargetAtTime(crankHz * 3, now, 0.05);
-      droneOscs[2].frequency.setTargetAtTime(crankHz * 6, now, 0.05);
+    if (s58) {
+      s58.update(rpm, revTimer ? Math.max(0.55, (rpm - 1150) / 6350) : thr01);
+      audioStatus.textContent = revTimer
+        ? `LIVE • S58 Idle Rev Sweep | ${Math.round(rpm).toLocaleString()} RPM`
+        : thr >= 96
+          ? `LOCKED WOT • S58 100% Combustion | ${Math.round(rpm).toLocaleString()} RPM`
+          : `LIVE • S58 Continuous I6 | ${Math.round(rpm).toLocaleString()} RPM`;
     }
-    const accelVol = isIdle ? 0.0001 : (0.14 + Math.pow(prog, 0.9) * 0.24);
-    if (droneGain) droneGain.gain.setTargetAtTime(accelVol, now, 0.07);
-    if (roarGain) roarGain.gain.setTargetAtTime(isIdle ? 0.0001 : 0.02 + prog * 0.075, now, 0.07);
-    lpFilter.frequency.setTargetAtTime(isIdle ? 5200 : 1400 + Math.pow(prog, 1.15) * 6800, now, 0.05);
-
-    audioStatus.textContent = isIdle
-      ? `LIVE • Clean Idle/Rev (m4_idle_v4.flac) | ${Math.round(rpm).toLocaleString()} RPM`
-      : `LIVE • Continuous I6 Accel ${Math.round(prog * 100)}% | ${Math.round(rpm).toLocaleString()} RPM`;
   }
 
   soundBtn.addEventListener("click", async () => {
     if (!soundOn) {
       soundOn = true;
       soundBtn.textContent = "Sound: On";
-      ensureDspBus();
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       if (actx.state === "suspended") await actx.resume();
-      if (!idleBuf) await loadIdleBuffer(realAudioUrl, "m4_idle_v4.flac");
-      startIdleLoop();
-      startCombustionLayers();
+      if (usingCustomFile && customBuf) {
+        customSrc = actx.createBufferSource();
+        customSrc.buffer = customBuf; customSrc.loop = true;
+        customSrc.connect(actx.destination); customSrc.start();
+      } else {
+        s58 = createS58Engine(actx, actx.destination);
+        s58.start();
+      }
       syncAudioToThrottle(+thrS.value, currentLiveRpm);
     } else {
       soundOn = false;
@@ -838,11 +865,16 @@
     document.getElementById("revBtn").textContent = "Stop Rev";
     let ph = 0;
     revTimer = setInterval(() => {
-      ph += 0.14;
-      const revRpm = Math.round(1250 + Math.abs(Math.sin(ph)) * 2700 + Math.sin(ph * 2.3) * 280);
-      currentLiveRpm = Math.max(1050, Math.min(4400, revRpm));
+      ph += 0.13;
+      // Snappy blip-up to full 7,500 RPM redline (lights all green, yellow & flashing red shift LEDs) + natural fall-down
+      const cyc = (ph % (Math.PI * 2)) / (Math.PI * 2);
+      const shape = cyc < 0.34
+        ? Math.pow(cyc / 0.34, 0.58)
+        : Math.pow(1 - (cyc - 0.34) / 0.66, 1.85);
+      const revRpm = Math.round(1150 + shape * (curMode.redline - 1150));
+      currentLiveRpm = Math.max(1150, Math.min(curMode.redline, revRpm));
       updateSim(currentLiveRpm, 0, 0);
-    }, 45);
+    }, 40);
   });
 
   function updateSim(cRpm, cSpd, cGear) {
@@ -933,11 +965,12 @@
     }
     gx += (targetGx - gx) * 0.14;
     gy += (targetGy - gy) * 0.14;
-    const gRad = Math.min(w, h) * 0.56;
+    const gRad = Math.max(w, h) * 0.66;
     const spot = ctx.createRadialGradient(gx, gy, 0, gx, gy, gRad);
-    spot.addColorStop(0.0, "rgba(0, 161, 228, 0.32)");
-    spot.addColorStop(0.32, "rgba(28, 105, 212, 0.22)");
-    spot.addColorStop(0.60, "rgba(226, 39, 24, 0.14)");
+    spot.addColorStop(0.0, "rgba(0, 161, 228, 0.58)");
+    spot.addColorStop(0.28, "rgba(28, 105, 212, 0.40)");
+    spot.addColorStop(0.55, "rgba(226, 39, 24, 0.24)");
+    spot.addColorStop(0.82, "rgba(0, 102, 177, 0.08)");
     spot.addColorStop(1.0, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = spot;
     ctx.fillRect(0, 0, w, h);
