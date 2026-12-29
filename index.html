@@ -401,7 +401,7 @@
 
       <div class="glass stage tilt">
         <div class="stage-img-wrap">
-          <img class="stage-img" id="heroImg" src="assets/hero_side.jpg" alt="BMW M4 GT3 EVO dark studio profile" />
+          <img class="stage-img" id="heroImg" src="assets/hero_side.jpg" alt="BMW M4 GT3 EVO dark studio profile" loading="eager" onerror="if(!this.dataset.r){this.dataset.r=1;setTimeout(()=>this.src='assets/hero_side.jpg?r=1',600)}" />
         </div>
       </div>
 
@@ -447,7 +447,7 @@
             <label class="btn" style="cursor:pointer;">Load .FLAC / .WAV<input id="audioFile" type="file" accept="audio/*,.flac,.wav,.mp3" hidden /></label>
             <button class="btn" id="resetBtn">Reset</button>
           </div>
-          <div style="margin-top:10px;font-family:var(--mono);font-size:10.5px;color:var(--muted);" id="audioStatus">Audio source: built-in synth (auto-detects assets/m4_gt3_v2.flac or pick a local .flac file)</div>
+          <div style="margin-top:10px;font-family:var(--mono);font-size:10.5px;color:var(--muted);" id="audioStatus">Audio source: pure m4_gt3_v3.flac (4-zone throttle sync, zero static)</div>
 
           <div class="metrics-2x2">
             <div class="mini-glass"><div class="k-label">Downforce</div><div class="k-val" id="dfOut">652<span>KG</span></div></div>
@@ -626,10 +626,10 @@
   //   50-75%  -> Hard Mid-Range        (7.4s - 11.4s)
   //   75-100% -> WOT Sustain (loops continuously while held at 100%) (11.4s - 15.8s)
   const AUDIO_ZONES = [
-    { id: 0, label: "Zone 1: Idle / Cruise",  start: 0.4,  end: 3.1,  rateMin: 0.80, rateMax: 0.94, volMin: 0.34, volMax: 0.50 },
-    { id: 1, label: "Zone 2: Part-Load Pull", start: 3.1,  end: 6.0,  rateMin: 0.94, rateMax: 1.10, volMin: 0.50, volMax: 0.68 },
-    { id: 2, label: "Zone 3: Hard Mid-Range", start: 6.0,  end: 9.0,  rateMin: 1.08, rateMax: 1.26, volMin: 0.68, volMax: 0.85 },
-    { id: 3, label: "Zone 4: WOT Sustain",    start: 8.8,  end: 11.6, rateMin: 1.22, rateMax: 1.48, volMin: 0.85, volMax: 0.98 }
+    { id: 0, label: "Zone 1: Idle / Cruise",  start: 0.4,  end: 4.0,  rateMin: 0.82, rateMax: 0.96, volMin: 0.36, volMax: 0.54 },
+    { id: 1, label: "Zone 2: Part-Load Pull", start: 4.0,  end: 8.0,  rateMin: 0.96, rateMax: 1.12, volMin: 0.54, volMax: 0.72 },
+    { id: 2, label: "Zone 3: Hard Mid-Range", start: 8.0,  end: 12.0, rateMin: 1.10, rateMax: 1.28, volMin: 0.72, volMax: 0.88 },
+    { id: 3, label: "Zone 4: WOT Sustain",    start: 11.8, end: 15.6, rateMin: 1.24, rateMax: 1.50, volMin: 0.88, volMax: 1.00 }
   ];
   const HYST = 3; // +/-3% dead-band around 25 / 50 / 75% boundaries
 
@@ -638,7 +638,7 @@
   let lpFilter = null, clipper = null, masterGain = null;
   let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0;
   let usingRealAudio = false;
-  let realAudioUrl = "assets/m4_gt3_v2.flac";
+  let realAudioUrl = "assets/m4_gt3_v3.flac";
   const audioStatus = document.getElementById("audioStatus");
   const soundBtn = document.getElementById("soundBtn");
 
@@ -679,8 +679,8 @@
       const arr = await res.arrayBuffer();
       audioBuf = await actx.decodeAudioData(arr);
       usingRealAudio = true;
-      const scale = audioBuf.duration / 12.0;
-      const base = [[0.4, 3.1], [3.1, 6.0], [6.0, 9.0], [8.8, 11.6]];
+      const scale = audioBuf.duration / 16.0;
+      const base = [[0.4, 4.0], [4.0, 8.0], [8.0, 12.0], [11.8, 15.6]];
       AUDIO_ZONES.forEach((z, idx) => {
         z.start = Math.min(audioBuf.duration - 0.5, base[idx][0] * scale);
         z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.4, base[idx][1] * scale));
@@ -695,7 +695,7 @@
   fetch(realAudioUrl, { method: "HEAD" }).then(r => {
     if (r.ok) {
       usingRealAudio = true;
-      audioStatus.textContent = "Audio source: clean de-screeched m4_gt3_v2.flac (4-zone DSP + hysteresis ready)";
+      audioStatus.textContent = "Audio source: pure m4_gt3_v3.flac (4-zone DSP, zero afftdn artifacts)";
     }
   }).catch(() => {});
 
@@ -812,7 +812,7 @@
       ensureDspBus();
       if (actx.state === "suspended") await actx.resume();
       if (usingRealAudio) {
-        if (!audioBuf) await loadRealBuffer(realAudioUrl, "assets/m4_gt3_v2.flac");
+        if (!audioBuf) await loadRealBuffer(realAudioUrl, "assets/m4_gt3_v3.flac");
         if (audioBuf) {
           syncAudioToThrottle(+thrS.value, Math.round(1200 + (+thrS.value / 100) * (curMode.redline - 1200)));
           return;
@@ -952,7 +952,7 @@
   galleryItems.forEach(([src, title, sub]) => {
     const card = document.createElement("div");
     card.className = "glass g-card tilt";
-    card.innerHTML = `<img src="${src}" alt="${title}" loading="lazy" /><div class="g-meta"><div class="c-title">${title}</div><div class="c-sub">${sub}</div></div>`;
+    card.innerHTML = `<img src="${src}" alt="${title}" loading="eager" onerror="if(!this.dataset.r){this.dataset.r=1;setTimeout(()=>this.src='${src}?r=1',600)}" /><div class="g-meta"><div class="c-title">${title}</div><div class="c-sub">${sub}</div></div>`;
     card.addEventListener("click", () => { lbImg.src = src; lightbox.classList.add("open"); });
     gGrid.appendChild(card);
   });
