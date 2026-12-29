@@ -538,7 +538,7 @@
                 </linearGradient>
               </defs>
               <circle cx="130" cy="130" r="102" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="14" stroke-dasharray="480 640" stroke-linecap="round" transform="rotate(135 130 130)" />
-              <circle id="rpmArc" cx="130" cy="130" r="102" fill="none" stroke="url(#gGrad)" stroke-width="14" stroke-dasharray="0 640" stroke-linecap="round" transform="rotate(135 130 130)" style="transition:stroke-dasharray 0.12s linear;" />
+              <circle id="rpmArc" cx="130" cy="130" r="102" fill="none" stroke="url(#gGrad)" stroke-width="14" stroke-dasharray="0 640" stroke-linecap="round" transform="rotate(135 130 130)" />
               <text x="130" y="128" text-anchor="middle" fill="#F5F8FD" font-family="ui-monospace,monospace" font-size="38" font-weight="800" id="rpmText">4,800</text>
               <text x="130" y="150" text-anchor="middle" fill="#93A3B8" font-family="ui-monospace,monospace" font-size="10.5" letter-spacing="2" id="rpmSub">RPM / 7,500</text>
               <text x="130" y="196" text-anchor="middle" fill="var(--accent)" font-family="ui-monospace,monospace" font-size="14" font-weight="700" id="spdText">204 KM/H</text>
@@ -840,8 +840,8 @@
       return;
     }
     if (s58) {
-      s58.update(rpm, revTimer ? Math.max(0.55, (rpm - 1150) / 6350) : thr01);
-      audioStatus.textContent = revTimer
+      s58.update(rpm, revRaf ? Math.max(0.55, (rpm - 1150) / 6350) : thr01);
+      audioStatus.textContent = revRaf
         ? `LIVE • S58 Idle Rev Sweep | ${Math.round(rpm).toLocaleString()} RPM`
         : thr >= 96
           ? `LOCKED WOT • S58 100% Combustion | ${Math.round(rpm).toLocaleString()} RPM`
@@ -871,24 +871,30 @@
     }
   });
 
-  let currentLiveRpm = 1150, revTimer = null;
+  let currentLiveRpm = 1150, revRaf = null, revPhase = 0, lastRevTs = 0;
+  function stopRev() {
+    if (revRaf) { cancelAnimationFrame(revRaf); revRaf = null; }
+    document.getElementById("revBtn").textContent = "Idle Rev (0%)";
+  }
   document.getElementById("revBtn").addEventListener("click", () => {
     stopPull();
     thrS.value = 0;
-    if (revTimer) { clearInterval(revTimer); revTimer = null; document.getElementById("revBtn").textContent = "Idle Rev (0%)"; return; }
+    if (revRaf) { stopRev(); return; }
     document.getElementById("revBtn").textContent = "Stop Rev";
-    let ph = 0;
-    revTimer = setInterval(() => {
-      ph += 0.13;
-      // Snappy blip-up to full 7,500 RPM redline (lights all green, yellow & flashing red shift LEDs) + natural fall-down
-      const cyc = (ph % (Math.PI * 2)) / (Math.PI * 2);
+    lastRevTs = performance.now();
+    function tickRev(now) {
+      const dt = Math.min(0.05, (now - lastRevTs) / 1000);
+      lastRevTs = now;
+      revPhase += dt * 3.1;
+      const cyc = (revPhase % (Math.PI * 2)) / (Math.PI * 2);
       const shape = cyc < 0.34
-        ? Math.pow(cyc / 0.34, 0.58)
+        ? Math.pow(cyc / 0.34, 0.56)
         : Math.pow(1 - (cyc - 0.34) / 0.66, 1.85);
-      const revRpm = Math.round(1150 + shape * (curMode.redline - 1150));
-      currentLiveRpm = Math.max(1150, Math.min(curMode.redline, revRpm));
+      currentLiveRpm = Math.max(1150, Math.min(curMode.redline, Math.round(1150 + shape * (curMode.redline - 1150))));
       updateSim(currentLiveRpm, 0, 0);
-    }, 40);
+      revRaf = requestAnimationFrame(tickRev);
+    }
+    revRaf = requestAnimationFrame(tickRev);
   });
 
   function updateSim(cRpm, cSpd, cGear) {
@@ -930,22 +936,32 @@
   [wingS, heightS].forEach(el => el.addEventListener("input", () => updateSim()));
   let pull = null;
   const launchBtn = document.getElementById("launchBtn");
-  function stopPull() { if (pull) { clearInterval(pull); pull = null; } launchBtn.textContent = "Launch Pull (1 → 6)"; }
+  function stopPull() { if (pull) { cancelAnimationFrame(pull); pull = null; } launchBtn.textContent = "Launch Pull (1 → 6)"; }
   launchBtn.addEventListener("click", () => {
     if (pull) { stopPull(); return; }
-    if (revTimer) { clearInterval(revTimer); revTimer = null; document.getElementById("revBtn").textContent = "Idle Rev (0%)"; }
-    let g = 1, r = 2900, s = 0, p = 0;
+    if (revRaf) stopRev();
+    let g = 1, r = 2900, s = 0, p = 0, lastTs = performance.now();
     launchBtn.textContent = "Stop Pull";
-    pull = setInterval(() => {
+    function tickPull(now) {
+      if (!pull) return;
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
       const cap = Math.min(curMode.top, 310 - +wingS.value * 2.0);
-      p = Math.min(100, p + 1.8);
+      p = Math.min(100, p + dt * 38);
       thrS.value = Math.round(p);
-      r += 210 + (6 - g) * 65;
-      s = Math.min(cap, s + (3.8 - g * 0.45));
+      r += dt * (4400 + (6 - g) * 1250);
+      s = Math.min(cap, s + dt * (78 - g * 9));
       if (r >= curMode.redline - 150 && g < 6) { g++; r = Math.round(curMode.redline * 0.65); }
-      if (s >= cap - 1 && r >= curMode.redline - 250) { thrS.value = 100; updateSim(curMode.redline, cap, 6); return; }
+      if (s >= cap - 1 && r >= curMode.redline - 250) {
+        thrS.value = 100;
+        updateSim(curMode.redline, cap, 6);
+        pull = null; launchBtn.textContent = "Launch Pull (1 → 6)";
+        return;
+      }
       updateSim(Math.min(curMode.redline, r), s, g);
-    }, 45);
+      pull = requestAnimationFrame(tickPull);
+    }
+    pull = requestAnimationFrame(tickPull);
   });
   document.getElementById("resetBtn").addEventListener("click", () => { stopPull(); wingS.value = 10; heightS.value = 56; thrS.value = 0; updateSim(); });
   updateSim();
@@ -971,19 +987,21 @@
     const w = window.innerWidth, h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
 
-    // BMW M4 Competition tri-color Canvas Glow-Follow (100% locked responsiveness!)
+    // Glow-follow spotlight intensifies smoothly during Touch-and-Hold Glow Mode
     glowT += 0.012;
     if (!userTouched) {
       targetGx = w * (0.5 + Math.sin(glowT) * 0.24);
       targetGy = h * (0.38 + Math.cos(glowT * 0.8) * 0.14);
     }
-    gx += (targetGx - gx) * 0.48;
-    gy += (targetGy - gy) * 0.48;
-    const gRad = Math.max(w, h) * 0.66;
+    const lerp = glowHoldActive ? 0.65 : 0.42;
+    gx += (targetGx - gx) * lerp;
+    gy += (targetGy - gy) * lerp;
+    const gRad = Math.max(w, h) * (glowHoldActive ? 0.72 : 0.62);
     const spot = ctx.createRadialGradient(gx, gy, 0, gx, gy, gRad);
-    spot.addColorStop(0.0, "rgba(0, 161, 228, 0.58)");
-    spot.addColorStop(0.28, "rgba(28, 105, 212, 0.40)");
-    spot.addColorStop(0.55, "rgba(226, 39, 24, 0.24)");
+    const boostA = glowHoldActive ? 1.22 : 0.92;
+    spot.addColorStop(0.0, `rgba(0, 161, 228, ${Math.min(0.75, 0.56 * boostA).toFixed(2)})`);
+    spot.addColorStop(0.28, `rgba(28, 105, 212, ${Math.min(0.56, 0.38 * boostA).toFixed(2)})`);
+    spot.addColorStop(0.55, `rgba(226, 39, 24, ${Math.min(0.36, 0.24 * boostA).toFixed(2)})`);
     spot.addColorStop(0.82, "rgba(0, 102, 177, 0.08)");
     spot.addColorStop(1.0, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = spot;
@@ -1045,8 +1063,10 @@
   document.getElementById("lbClose").addEventListener("click", () => lightbox.classList.remove("open"));
   lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.classList.remove("open"); });
 
-  /* -------- Pointer / Touch tracking for Canvas Glow-Follow + Card Sheen -------- */
+  /* -------- Smart Touch UX: Quick Swipe = Scroll | Hold (220ms) = Locked Glow-Follow -------- */
   let activeCard = null;
+  let holdTimer = null, glowHoldActive = false, touchStartX = 0, touchStartY = 0;
+
   function onPointer(clientX, clientY, target, snap = false) {
     userTouched = true;
     targetGx = clientX; targetGy = clientY;
@@ -1064,16 +1084,48 @@
       activeCard = null;
     }
   }
-  window.addEventListener("pointerdown", e => onPointer(e.clientX, e.clientY, e.target, true), { passive: true });
-  window.addEventListener("pointermove", e => onPointer(e.clientX, e.clientY, e.target, false), { passive: true });
+
+  function clearHold() {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    glowHoldActive = false;
+  }
+
+  // Mouse / desktop stylus
+  window.addEventListener("pointermove", e => {
+    if (e.pointerType === "mouse") onPointer(e.clientX, e.clientY, e.target, false);
+  }, { passive: true });
+
+  // Mobile touch: swipe right away = normal scroll | hold 220ms = lock scroll & glide glow
   window.addEventListener("touchstart", e => {
     const t = e.touches && e.touches[0];
-    if (t) onPointer(t.clientX, t.clientY, e.target, true);
+    if (!t) return;
+    // Don't hijack sliders/buttons
+    if (e.target && e.target.closest && e.target.closest("input, button, label, a")) return;
+    touchStartX = t.clientX; touchStartY = t.clientY;
+    onPointer(t.clientX, t.clientY, e.target, true);
+    clearHold();
+    holdTimer = setTimeout(() => {
+      glowHoldActive = true;
+      if (navigator.vibrate) try { navigator.vibrate(12); } catch {}
+    }, 220);
   }, { passive: true });
+
   window.addEventListener("touchmove", e => {
     const t = e.touches && e.touches[0];
-    if (t) onPointer(t.clientX, t.clientY, e.target, false);
-  }, { passive: true });
+    if (!t) return;
+    if (glowHoldActive) {
+      // Lock page scrolling so finger glides the glow freely!
+      if (e.cancelable) e.preventDefault();
+      onPointer(t.clientX, t.clientY, e.target, false);
+    } else {
+      const moved = Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY);
+      if (moved > 10) clearHold(); // quick swipe = normal page scrolling
+      onPointer(t.clientX, t.clientY, e.target, false);
+    }
+  }, { passive: false });
+
+  window.addEventListener("touchend", clearHold, { passive: true });
+  window.addEventListener("touchcancel", clearHold, { passive: true });
 
   /* -------- Scroll Reveals -------- */
   const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
