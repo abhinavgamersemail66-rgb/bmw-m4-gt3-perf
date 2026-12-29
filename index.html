@@ -618,54 +618,84 @@
   const gDot = document.getElementById("gDot");
   let sim = { wing: 10, height: 56, thr: 58 };
 
-  /* -------- 4-Zone Real FLAC/WAV Audio Engine (Gapless Web Audio Loop) -------- */
+  /* -------- 4-Zone Real FLAC/WAV Audio Engine (Qwen + Kiro-verified DSP) -------- */
+  // Signal chain: source -> zoneGain -> lowpassFilter -> softClipper -> masterGain -> destination
   // Zones mapped across the 16s real BMW M4 GT3 FLAC clip:
-  //   0-25%  -> Idle / Cruise
-  //   25-50% -> Part-Load Pull
-  //   50-75% -> Hard Mid-Range
-  //   75-100%-> Full-Load WOT Acceleration (loops continuously while held at 100%)
+  //   0-25%   -> Idle / Cruise         (0.0s - 3.6s)
+  //   25-50%  -> Part-Load Pull        (3.6s - 7.4s)
+  //   50-75%  -> Hard Mid-Range        (7.4s - 11.4s)
+  //   75-100% -> WOT Sustain (loops continuously while held at 100%) (11.4s - 15.8s)
   const AUDIO_ZONES = [
-    { id: 0, label: "Zone 1: Idle / Cruise", start: 0.0,  end: 3.6,  rateMin: 0.78, rateMax: 0.94, volMin: 0.32, volMax: 0.50 },
-    { id: 1, label: "Zone 2: Part-Load Pull", start: 3.6,  end: 7.4,  rateMin: 0.94, rateMax: 1.12, volMin: 0.50, volMax: 0.70 },
-    { id: 2, label: "Zone 3: Hard Mid-Range", start: 7.4,  end: 11.4, rateMin: 1.10, rateMax: 1.32, volMin: 0.70, volMax: 0.88 },
+    { id: 0, label: "Zone 1: Idle / Cruise",  start: 0.0,  end: 3.6,  rateMin: 0.78, rateMax: 0.94, volMin: 0.34, volMax: 0.52 },
+    { id: 1, label: "Zone 2: Part-Load Pull", start: 3.6,  end: 7.4,  rateMin: 0.94, rateMax: 1.12, volMin: 0.52, volMax: 0.72 },
+    { id: 2, label: "Zone 3: Hard Mid-Range", start: 7.4,  end: 11.4, rateMin: 1.10, rateMax: 1.32, volMin: 0.72, volMax: 0.88 },
     { id: 3, label: "Zone 4: WOT Sustain",    start: 11.4, end: 15.8, rateMin: 1.26, rateMax: 1.62, volMin: 0.88, volMax: 1.00 }
   ];
+  const HYST = 3; // +/-3% dead-band around 25 / 50 / 75% boundaries
 
-  let actx = null, osc = null, gain = null, soundOn = false;
+  let actx = null, osc = null, synthGain = null, soundOn = false;
   let audioBuf = null, bufSrc = null, bufGain = null;
-  let currentZoneIdx = -1;
+  let lpFilter = null, clipper = null, masterGain = null;
+  let currentZoneIdx = -1, lastThr = 58, burbleCooldown = 0;
   let usingRealAudio = false;
   let realAudioUrl = "assets/m4_gt3.flac";
   const audioStatus = document.getElementById("audioStatus");
   const soundBtn = document.getElementById("soundBtn");
 
+  function makeSoftClipCurve(amount) {
+    const n = 512, curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = ((1 + amount) * x) / (1 + amount * Math.abs(x));
+    }
+    return curve;
+  }
+
+  function ensureDspBus() {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (lpFilter && clipper && masterGain) return;
+    lpFilter = actx.createBiquadFilter();
+    lpFilter.type = "lowpass";
+    lpFilter.frequency.value = 2800;
+    lpFilter.Q.value = 0.9;
+
+    clipper = actx.createWaveShaper();
+    clipper.curve = makeSoftClipCurve(0);
+    clipper.oversample = "2x";
+
+    masterGain = actx.createGain();
+    masterGain.gain.value = 0.95;
+
+    lpFilter.connect(clipper);
+    clipper.connect(masterGain);
+    masterGain.connect(actx.destination);
+  }
+
   async function loadRealBuffer(url, label) {
     try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      ensureDspBus();
       const res = await fetch(url);
       if (!res.ok) return false;
       const arr = await res.arrayBuffer();
       audioBuf = await actx.decodeAudioData(arr);
       usingRealAudio = true;
-      // Scale zone bounds proportionally if user loads a custom-length file
       const scale = audioBuf.duration / 16.0;
+      const base = [[0, 3.6], [3.6, 7.4], [7.4, 11.4], [11.4, 15.8]];
       AUDIO_ZONES.forEach((z, idx) => {
-        const base = [[0, 3.6], [3.6, 7.4], [7.4, 11.4], [11.4, 15.8]][idx];
-        z.start = Math.min(audioBuf.duration - 0.5, base[0] * scale);
-        z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.4, base[1] * scale));
+        z.start = Math.min(audioBuf.duration - 0.5, base[idx][0] * scale);
+        z.end = Math.min(audioBuf.duration - 0.05, Math.max(z.start + 0.4, base[idx][1] * scale));
       });
-      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, 4-zone gapless loop ready)`;
+      audioStatus.textContent = `Audio source: ${label} (${audioBuf.duration.toFixed(1)}s, 4-zone DSP ready)`;
       return true;
     } catch {
       return false;
     }
   }
 
-  // Probe real assets/m4_gt3.flac silently on load (decodes on user click)
   fetch(realAudioUrl, { method: "HEAD" }).then(r => {
     if (r.ok) {
       usingRealAudio = true;
-      audioStatus.textContent = "Audio source: real assets/m4_gt3.flac (4-zone throttle sync ready)";
+      audioStatus.textContent = "Audio source: real assets/m4_gt3.flac (4-zone DSP + hysteresis ready)";
     }
   }).catch(() => {});
 
@@ -676,43 +706,59 @@
     audioBuf = null;
     stopAllAudio();
     const ok = await loadRealBuffer(realAudioUrl, f.name);
-    if (ok && soundOn) startZone(getZoneIdx(+thrS.value));
+    if (ok && soundOn) syncAudioToThrottle(+thrS.value, Math.round(1200 + (+thrS.value / 100) * (curMode.redline - 1200)));
   });
 
-  function getZoneIdx(thr) {
-    if (thr < 25) return 0;
-    if (thr < 50) return 1;
-    if (thr < 75) return 2;
-    return 3;
+  function resolveZoneWithHysteresis(thr) {
+    if (currentZoneIdx < 0) {
+      return thr < 25 ? 0 : thr < 50 ? 1 : thr < 75 ? 2 : 3;
+    }
+    let z = currentZoneIdx;
+    while (z < 3 && thr >= (z + 1) * 25 + HYST) z++;
+    while (z > 0 && thr < z * 25 - HYST) z--;
+    return z;
   }
 
   function stopAllAudio() {
-    if (bufSrc) { try { bufSrc.stop(); bufSrc.disconnect(); } catch {} bufSrc = null; }
+    if (bufSrc) {
+      const s = bufSrc, g = bufGain;
+      bufSrc = null; bufGain = null;
+      if (g && actx) {
+        g.gain.cancelScheduledValues(actx.currentTime);
+        g.gain.setTargetAtTime(0.0001, actx.currentTime, 0.03);
+      }
+      setTimeout(() => { try { s.stop(); s.disconnect(); } catch {} }, 180);
+    }
     if (osc) { try { osc.stop(); osc.disconnect(); } catch {} osc = null; }
     currentZoneIdx = -1;
   }
 
   function startZone(zIdx) {
     if (!audioBuf || !actx || !soundOn) return;
+    ensureDspBus();
     const z = AUDIO_ZONES[zIdx];
     const now = actx.currentTime;
-    const oldSrc = bufSrc;
-    const oldGain = bufGain;
+    const oldSrc = bufSrc, oldGain = bufGain;
 
     const src = actx.createBufferSource();
     src.buffer = audioBuf;
     src.loop = true;
     src.loopStart = z.start;
     src.loopEnd = z.end;
+
     const g = actx.createGain();
     g.gain.setValueAtTime(0.001, now);
     src.connect(g);
-    g.connect(actx.destination);
+    g.connect(lpFilter);
     src.start(now, z.start);
 
-    // Crossfade out old zone cleanly for click-free sustain transitions
-    if (oldGain) oldGain.gain.setTargetAtTime(0.001, now, 0.04);
-    if (oldSrc) setTimeout(() => { try { oldSrc.stop(); oldSrc.disconnect(); } catch {} }, 180);
+    if (oldGain) {
+      oldGain.gain.cancelScheduledValues(now);
+      oldGain.gain.setTargetAtTime(0.0001, now, 0.045);
+    }
+    if (oldSrc) {
+      setTimeout(() => { try { oldSrc.stop(); oldSrc.disconnect(); } catch {} }, 220);
+    }
 
     bufSrc = src;
     bufGain = g;
@@ -720,17 +766,40 @@
   }
 
   function syncAudioToThrottle(thr, rpm) {
+    const drop = lastThr - thr;
+    lastThr = thr;
     if (!soundOn || !actx) return;
-    if (usingRealAudio && audioBuf) {
-      const zIdx = getZoneIdx(thr);
+
+    if (usingRealAudio && audioBuf && lpFilter && clipper && masterGain) {
+      const now = actx.currentTime;
+      const zIdx = resolveZoneWithHysteresis(thr);
       const z = AUDIO_ZONES[zIdx];
       const localT = Math.max(0, Math.min(1, (thr - zIdx * 25) / 25));
+
       if (zIdx !== currentZoneIdx) startZone(zIdx);
-      const rate = z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, rpm / 7500 * 0.5);
+
+      // Open lowpass filter smoothly from 900Hz (0%) -> 9500Hz (100%)
+      const cutoff = 900 + Math.pow(thr / 100, 1.35) * 8600;
+      lpFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
+
+      // Subtle soft-clip saturation only above 80% throttle
+      const drive = thr > 80 ? ((thr - 80) / 20) * 1.6 : 0;
+      clipper.curve = makeSoftClipCurve(drive);
+
+      // Sharp liftoff/downshift burble dip (>20% drop)
+      if (drop > 20 && now > burbleCooldown) {
+        burbleCooldown = now + 0.35;
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setTargetAtTime(0.55, now, 0.025);
+        masterGain.gain.setTargetAtTime(0.95, now + 0.09, 0.07);
+      }
+
+      const rate = z.rateMin + (z.rateMax - z.rateMin) * Math.max(localT, (rpm / 7500) * 0.55);
       const vol = z.volMin + (z.volMax - z.volMin) * localT;
-      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, actx.currentTime, 0.06);
-      if (bufGain) bufGain.gain.setTargetAtTime(vol, actx.currentTime, 0.05);
-      audioStatus.textContent = `LIVE • ${z.label} | ${rate.toFixed(2)}x | looping ${z.start.toFixed(1)}s–${z.end.toFixed(1)}s`;
+      if (bufSrc) bufSrc.playbackRate.setTargetAtTime(rate, now, 0.06);
+      if (bufGain) bufGain.gain.setTargetAtTime(vol, now, 0.05);
+
+      audioStatus.textContent = `LIVE • ${z.label} | ${rate.toFixed(2)}x | LPF ${Math.round(cutoff)}Hz | ${z.start.toFixed(1)}–${z.end.toFixed(1)}s`;
     } else if (osc) {
       osc.frequency.setTargetAtTime(52 + rpm * 0.028, actx.currentTime, 0.05);
     }
@@ -740,7 +809,7 @@
     if (!soundOn) {
       soundOn = true;
       soundBtn.textContent = "Sound: On";
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      ensureDspBus();
       if (actx.state === "suspended") await actx.resume();
       if (usingRealAudio) {
         if (!audioBuf) await loadRealBuffer(realAudioUrl, "assets/m4_gt3.flac");
@@ -749,10 +818,9 @@
           return;
         }
       }
-      osc = actx.createOscillator(); gain = actx.createGain();
-      osc.type = "sawtooth"; gain.gain.value = 0.025;
-      const filt = actx.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 460;
-      osc.connect(filt); filt.connect(gain); gain.connect(actx.destination);
+      osc = actx.createOscillator(); synthGain = actx.createGain();
+      osc.type = "sawtooth"; synthGain.gain.value = 0.025;
+      osc.connect(synthGain); synthGain.connect(lpFilter);
       osc.start();
     } else {
       soundOn = false;
