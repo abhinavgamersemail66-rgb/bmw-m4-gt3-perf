@@ -540,9 +540,9 @@
               </defs>
               <circle cx="130" cy="130" r="102" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="14" stroke-dasharray="480 640" stroke-linecap="round" transform="rotate(135 130 130)" />
               <circle id="rpmArc" cx="130" cy="130" r="102" fill="none" stroke="url(#gGrad)" stroke-width="14" stroke-dasharray="0 640" stroke-linecap="round" transform="rotate(135 130 130)" />
-              <text x="130" y="128" text-anchor="middle" fill="#F5F8FD" font-family="ui-monospace,monospace" font-size="38" font-weight="800" id="rpmText">4,800</text>
+              <text x="130" y="128" text-anchor="middle" fill="#F5F8FD" font-family="ui-monospace,monospace" font-size="38" font-weight="800" style="font-variant-numeric:tabular-nums;" id="rpmText">1,150</text>
               <text x="130" y="150" text-anchor="middle" fill="#93A3B8" font-family="ui-monospace,monospace" font-size="10.5" letter-spacing="2" id="rpmSub">RPM / 7,500</text>
-              <text x="130" y="196" text-anchor="middle" fill="var(--accent)" font-family="ui-monospace,monospace" font-size="14" font-weight="700" id="spdText">204 KM/H</text>
+              <text x="130" y="196" text-anchor="middle" fill="var(--accent)" font-family="ui-monospace,monospace" font-size="14" font-weight="700" style="font-variant-numeric:tabular-nums;" id="spdText">0.0 KM/H</text>
             </svg>
             <div class="gforce">
               <div class="g-dot" id="gDot"></div>
@@ -898,6 +898,47 @@
     revRaf = requestAnimationFrame(tickRev);
   });
 
+  /* -------- Kiro + Supervised 120Hz Millisecond-Smooth Gauge Display Loop -------- */
+  const rpmTextEl = document.getElementById("rpmText");
+  const spdTextEl = document.getElementById("spdText");
+  const gearTextEl = document.getElementById("gearText");
+  let targetRpm = 1150, displayRpm = 1150;
+  let targetSpd = 0, displaySpd = 0;
+  let lastRpmStr = "", lastSpdStr = "", lastArcStr = "", lastGaugeTs = performance.now();
+
+  function fastComma(n) {
+    n = n | 0;
+    return n > 999 ? ((n / 1000) | 0) + "," + ("00" + (n % 1000)).slice(-3) : "" + n;
+  }
+
+  (function gaugeLoop(now) {
+    const dt = Math.min(0.05, (now - lastGaugeTs) / 1000);
+    lastGaugeTs = now;
+    // Frame-rate-independent exponential smoothing (fast millisecond roll, zero stutter)
+    const kRpm = 1 - Math.exp(-18 * dt);
+    const kSpd = 1 - Math.exp(-14 * dt);
+    displayRpm += (targetRpm - displayRpm) * kRpm;
+    displaySpd += (targetSpd - displaySpd) * kSpd;
+
+    const rStr = fastComma(displayRpm + 0.5);
+    if (rStr !== lastRpmStr) { rpmTextEl.textContent = rStr; lastRpmStr = rStr; }
+
+    const sStr = `${displaySpd < 0.05 ? "0.0" : displaySpd.toFixed(1)} KM/H`;
+    if (sStr !== lastSpdStr) { spdTextEl.textContent = sStr; lastSpdStr = sStr; }
+
+    const arcLen = Math.max(0, Math.min(480, (displayRpm / 7500) * 480));
+    const aStr = `${arcLen.toFixed(1)} 640`;
+    if (aStr !== lastArcStr) { rpmArc.setAttribute("stroke-dasharray", aStr); lastArcStr = aStr; }
+
+    const lit = Math.round(((displayRpm - 2600) / Math.max(800, curMode.redline - 2600)) * 10);
+    const red = displayRpm >= curMode.redline - 350;
+    for (let i = 0; i < leds.length; i++) {
+      leds[i].classList.toggle("on", i < lit);
+      leds[i].classList.toggle("flash", red && i >= 7);
+    }
+    requestAnimationFrame(gaugeLoop);
+  })(performance.now());
+
   function updateSim(cRpm, cSpd, cGear) {
     const wing = +wingS.value, height = +heightS.value, thr = +thrS.value;
     sim = { wing, height, thr };
@@ -909,22 +950,19 @@
     const cd = +(0.39 + wing * 0.0145 + (85 - height) * 0.0007).toFixed(2);
     const maxS = Math.min(curMode.top, Math.round(310 - wing * 2.0));
     const boost = +(curMode.boost * (0.25 + 0.75 * (thr / 100))).toFixed(2);
-    const spd = cSpd != null ? Math.round(cSpd) : Math.round((thr / 100) * maxS);
+    const spd = cSpd != null ? cSpd : (thr / 100) * maxS;
     const gear = cGear != null ? cGear : Math.max(1, Math.min(6, Math.ceil((spd / Math.max(1, maxS)) * 6)));
-    const rpm = cRpm != null ? Math.round(cRpm) : Math.round(1150 + (thr / 100) * (curMode.redline - 1150));
+    const rpm = cRpm != null ? cRpm : 1150 + (thr / 100) * (curMode.redline - 1150);
     currentLiveRpm = rpm;
+
+    // Feed targets directly into the 120Hz exponential display loop
+    targetRpm = rpm;
+    targetSpd = spd;
 
     document.getElementById("dfOut").innerHTML = `${df}<span>KG</span>`;
     document.getElementById("cdOut").innerHTML = `${cd.toFixed(2)}<span>Cd</span>`;
     document.getElementById("bstOut").innerHTML = `${boost.toFixed(2)}<span>BAR</span>`;
-    document.getElementById("rpmText").textContent = rpm.toLocaleString();
-    document.getElementById("spdText").textContent = `${spd} KM/H`;
-    document.getElementById("gearText").textContent = spd < 2 ? "N" : `G${gear}`;
-    rpmArc.setAttribute("stroke-dasharray", `${Math.min(480, (rpm / 7500) * 480)} 640`);
-
-    const lit = Math.round(((rpm - 2600) / Math.max(800, curMode.redline - 2600)) * 10);
-    const red = rpm >= curMode.redline - 350;
-    leds.forEach((l, i) => { l.classList.toggle("on", i < lit); l.classList.toggle("flash", red && i >= 7); });
+    gearTextEl.textContent = spd < 2 ? "N" : `G${gear}`;
 
     const gLon = ((thr / 100) * 1.15).toFixed(1);
     const gx = Math.sin(rpm * 0.004) * 18 * (thr / 100);
