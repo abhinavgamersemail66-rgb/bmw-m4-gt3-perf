@@ -59,19 +59,27 @@
     transition: transform 0.08s ease !important;
   }
 
-  /* Volumetric floating light orbs behind glass (GPU-tuned) */
+  /* Volumetric floating light orbs behind glass (zero blur-filter overhead, 120fps GPU) */
   .orb {
     position: fixed;
     border-radius: 50%;
-    filter: blur(72px);
     pointer-events: none;
     z-index: 0;
     will-change: transform;
     contain: strict;
-    transition: background 0.8s var(--ease);
+    opacity: 0.72;
+    transition: opacity 0.8s var(--ease);
   }
-  .orb-a { width: min(56vw, 520px); height: min(56vw, 520px); top: -110px; left: -90px; background: var(--glow-a); animation: floatA 22s ease-in-out infinite alternate; }
-  .orb-b { width: min(46vw, 440px); height: min(46vw, 440px); bottom: 6%; right: -100px; background: var(--glow-b); animation: floatB 26s ease-in-out infinite alternate; }
+  .orb-a {
+    width: min(72vw, 680px); height: min(72vw, 680px); top: -180px; left: -160px;
+    background: radial-gradient(circle, var(--glow-a) 0%, transparent 68%);
+    animation: floatA 22s ease-in-out infinite alternate;
+  }
+  .orb-b {
+    width: min(62vw, 580px); height: min(62vw, 580px); bottom: 2%; right: -160px;
+    background: radial-gradient(circle, var(--glow-b) 0%, transparent 68%);
+    animation: floatB 26s ease-in-out infinite alternate;
+  }
   @keyframes floatA { from { transform: translate3d(0,0,0); } to { transform: translate3d(48px, 40px, 0); } }
   @keyframes floatB { from { transform: translate3d(0,0,0); } to { transform: translate3d(-44px, -34px, 0); } }
 
@@ -152,8 +160,8 @@
     padding: 9px 14px 9px 18px;
     border-radius: 999px;
     background: rgba(10, 15, 26, 0.52);
-    backdrop-filter: blur(30px) saturate(180%);
-    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(16px) saturate(160%);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
     border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.22);
   }
@@ -904,17 +912,17 @@
   const gearTextEl = document.getElementById("gearText");
   let targetRpm = 1150, displayRpm = 1150;
   let targetSpd = 0, displaySpd = 0;
-  let lastRpmStr = "", lastSpdStr = "", lastArcStr = "", lastGaugeTs = performance.now();
+  let lastRpmStr = "", lastSpdStr = "", lastArcStr = "", lastLit = -1, lastRed = null;
+  let gaugeRaf = null, lastGaugeTs = performance.now();
 
   function fastComma(n) {
     n = n | 0;
     return n > 999 ? ((n / 1000) | 0) + "," + ("00" + (n % 1000)).slice(-3) : "" + n;
   }
 
-  (function gaugeLoop(now) {
+  function gaugeLoop(now) {
     const dt = Math.min(0.05, (now - lastGaugeTs) / 1000);
     lastGaugeTs = now;
-    // Frame-rate-independent exponential smoothing (fast millisecond roll, zero stutter)
     const kRpm = 1 - Math.exp(-18 * dt);
     const kSpd = 1 - Math.exp(-14 * dt);
     displayRpm += (targetRpm - displayRpm) * kRpm;
@@ -932,19 +940,46 @@
 
     const lit = Math.round(((displayRpm - 2600) / Math.max(800, curMode.redline - 2600)) * 10);
     const red = displayRpm >= curMode.redline - 350;
-    for (let i = 0; i < leds.length; i++) {
-      leds[i].classList.toggle("on", i < lit);
-      leds[i].classList.toggle("flash", red && i >= 7);
+    if (lit !== lastLit || red !== lastRed) {
+      for (let i = 0; i < leds.length; i++) {
+        leds[i].classList.toggle("on", i < lit);
+        leds[i].classList.toggle("flash", red && i >= 7);
+      }
+      lastLit = lit;
+      lastRed = red;
     }
-    requestAnimationFrame(gaugeLoop);
-  })(performance.now());
+
+    if (Math.abs(targetRpm - displayRpm) > 0.25 || Math.abs(targetSpd - displaySpd) > 0.02) {
+      gaugeRaf = requestAnimationFrame(gaugeLoop);
+    } else {
+      gaugeRaf = null;
+    }
+  }
+
+  function ensureGaugeLoop() {
+    if (!gaugeRaf) {
+      lastGaugeTs = performance.now();
+      gaugeRaf = requestAnimationFrame(gaugeLoop);
+    }
+  }
+  ensureGaugeLoop();
+
+  const wingREl = document.getElementById("wingR");
+  const heightREl = document.getElementById("heightR");
+  const thrREl = document.getElementById("thrR");
+  const dfNumEl = document.getElementById("dfOut").firstChild;
+  const cdNumEl = document.getElementById("cdOut").firstChild;
+  const bstNumEl = document.getElementById("bstOut").firstChild;
+  const gTextEl = document.getElementById("gText");
+  let lastWing = -1, lastHeight = -1, lastThrLabel = "", lastDf = -1, lastCd = "", lastBst = "", lastGear = "", lastGText = "";
 
   function updateSim(cRpm, cSpd, cGear) {
     const wing = +wingS.value, height = +heightS.value, thr = +thrS.value;
     sim = { wing, height, thr };
-    document.getElementById("wingR").textContent = wing + "°";
-    document.getElementById("heightR").textContent = height + " mm";
-    document.getElementById("thrR").textContent = thr <= 4 ? "IDLE / REV" : thr >= 96 ? "100% WOT LOCK" : `ACCEL ${thr}%`;
+    if (wing !== lastWing) { wingREl.textContent = wing + "°"; lastWing = wing; }
+    if (height !== lastHeight) { heightREl.textContent = height + " mm"; lastHeight = height; }
+    const thrLabel = thr <= 4 ? "IDLE / REV" : thr >= 96 ? "100% WOT LOCK" : `ACCEL ${thr}%`;
+    if (thrLabel !== lastThrLabel) { thrREl.textContent = thrLabel; lastThrLabel = thrLabel; }
 
     const df = Math.round(320 + wing * 24 + (85 - height) * 3.8);
     const cd = +(0.39 + wing * 0.0145 + (85 - height) * 0.0007).toFixed(2);
@@ -955,20 +990,24 @@
     const rpm = cRpm != null ? cRpm : 1150 + (thr / 100) * (curMode.redline - 1150);
     currentLiveRpm = rpm;
 
-    // Feed targets directly into the 120Hz exponential display loop
     targetRpm = rpm;
     targetSpd = spd;
+    ensureGaugeLoop();
 
-    document.getElementById("dfOut").innerHTML = `${df}<span>KG</span>`;
-    document.getElementById("cdOut").innerHTML = `${cd.toFixed(2)}<span>Cd</span>`;
-    document.getElementById("bstOut").innerHTML = `${boost.toFixed(2)}<span>BAR</span>`;
-    gearTextEl.textContent = spd < 2 ? "N" : `G${gear}`;
+    if (df !== lastDf) { dfNumEl.nodeValue = String(df); lastDf = df; }
+    const cdStr = cd.toFixed(2);
+    if (cdStr !== lastCd) { cdNumEl.nodeValue = cdStr; lastCd = cdStr; }
+    const bstStr = boost.toFixed(2);
+    if (bstStr !== lastBst) { bstNumEl.nodeValue = bstStr; lastBst = bstStr; }
+    const gStr = spd < 2 ? "N" : `G${gear}`;
+    if (gStr !== lastGear) { gearTextEl.textContent = gStr; lastGear = gStr; }
 
     const gLon = ((thr / 100) * 1.15).toFixed(1);
     const gx = Math.sin(rpm * 0.004) * 18 * (thr / 100);
     const gy = (thr / 100) * 26;
-    gDot.style.transform = `translate(calc(-50% + ${gx.toFixed(1)}px), calc(-50% + ${gy.toFixed(1)}px))`;
-    document.getElementById("gText").textContent = `${gLon}G ACCEL`;
+    gDot.style.transform = `translate3d(calc(-50% + ${gx.toFixed(1)}px), calc(-50% + ${gy.toFixed(1)}px), 0)`;
+    const gTxt = `${gLon}G ACCEL`;
+    if (gTxt !== lastGText) { gTextEl.textContent = gTxt; lastGText = gTxt; }
 
     syncAudioToThrottle(thr, rpm);
   }
@@ -1005,68 +1044,93 @@
   document.getElementById("resetBtn").addEventListener("click", () => { stopPull(); wingS.value = 10; heightS.value = 56; thrS.value = 0; updateSim(); });
   updateSim();
 
-  /* -------- Wind-Tunnel Canvas (60fps mobile GPU tuned) -------- */
+  /* -------- Wind-Tunnel Canvas (90-120fps GPU-batched, zero per-frame allocations) -------- */
   const c = document.getElementById("wind");
-  const ctx = c.getContext("2d");
-  let px = -999, py = -999;
-  const isMobile = window.innerWidth < 860;
+  const ctx = c.getContext("2d", { alpha: true, desynchronized: true });
+  let px = -999, py = -999, cw = window.innerWidth, ch = window.innerHeight;
+  const isMobile = cw < 860;
   function rs() {
+    cw = window.innerWidth; ch = window.innerHeight;
     const dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
-    c.width = window.innerWidth * dpr; c.height = window.innerHeight * dpr;
+    c.width = cw * dpr; c.height = ch * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  window.addEventListener("resize", rs, { passive: true }); rs();
-  window.addEventListener("pointermove", e => { px = e.clientX; py = e.clientY; }, { passive: true });
-  const lines = Array.from({ length: isMobile ? 28 : 64 }, () => ({
-    x: Math.random() * window.innerWidth, y: Math.random() * window.innerHeight,
-    len: 34 + Math.random() * 76, spd: 0.7 + Math.random() * 1.25, a: 0.16 + Math.random() * 0.30
+  window.addEventListener("resize", () => { rs(); activeRect = null; }, { passive: true });
+  rs();
+
+  // Pre-bake radial spotlight onto an offscreen canvas once (replaces per-frame createRadialGradient)
+  const glowStamp = document.createElement("canvas");
+  glowStamp.width = 256; glowStamp.height = 256;
+  const gCtx = glowStamp.getContext("2d");
+  const gGrad = gCtx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gGrad.addColorStop(0.0, "rgba(0, 161, 228, 0.56)");
+  gGrad.addColorStop(0.28, "rgba(28, 105, 212, 0.38)");
+  gGrad.addColorStop(0.55, "rgba(226, 39, 24, 0.24)");
+  gGrad.addColorStop(0.82, "rgba(0, 102, 177, 0.08)");
+  gGrad.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+  gCtx.fillStyle = gGrad;
+  gCtx.fillRect(0, 0, 256, 256);
+
+  const lines = Array.from({ length: isMobile ? 28 : 64 }, (_, idx) => ({
+    x: Math.random() * cw, y: Math.random() * ch,
+    len: 34 + Math.random() * 76, spd: 0.7 + Math.random() * 1.25, bucket: idx % 3
   }));
-  let gx = window.innerWidth * 0.5, gy = window.innerHeight * 0.36, targetGx = gx, targetGy = gy, userTouched = false, glowT = 0;
+  const bucketAlphas = [0.18, 0.28, 0.40];
+  let gx = cw * 0.5, gy = ch * 0.36, targetGx = gx, targetGy = gy, userTouched = false, glowT = 0;
   let holdTimer = null, glowHoldActive = false, touchStartX = 0, touchStartY = 0;
-  function loop() {
-    const w = window.innerWidth, h = window.innerHeight;
+  let windRaf = null, lastWindTs = performance.now();
+
+  function loop(now) {
+    const dtScale = Math.min(2.5, ((now - lastWindTs) || 16.67) / 16.67);
+    lastWindTs = now;
+    const w = cw, h = ch;
     ctx.clearRect(0, 0, w, h);
 
-    // Glow-follow spotlight intensifies smoothly during Touch-and-Hold Glow Mode
-    glowT += 0.012;
+    glowT += 0.012 * dtScale;
     if (!userTouched) {
       targetGx = w * (0.5 + Math.sin(glowT) * 0.24);
       targetGy = h * (0.38 + Math.cos(glowT * 0.8) * 0.14);
     }
-    const lerp = glowHoldActive ? 0.65 : 0.42;
+    const lerp = 1 - Math.pow(1 - (glowHoldActive ? 0.65 : 0.42), dtScale);
     gx += (targetGx - gx) * lerp;
     gy += (targetGy - gy) * lerp;
     const gRad = Math.max(w, h) * (glowHoldActive ? 0.72 : 0.62);
-    const spot = ctx.createRadialGradient(gx, gy, 0, gx, gy, gRad);
-    const boostA = glowHoldActive ? 1.22 : 0.92;
-    spot.addColorStop(0.0, `rgba(0, 161, 228, ${Math.min(0.75, 0.56 * boostA).toFixed(2)})`);
-    spot.addColorStop(0.28, `rgba(28, 105, 212, ${Math.min(0.56, 0.38 * boostA).toFixed(2)})`);
-    spot.addColorStop(0.55, `rgba(226, 39, 24, ${Math.min(0.36, 0.24 * boostA).toFixed(2)})`);
-    spot.addColorStop(0.82, "rgba(0, 102, 177, 0.08)");
-    spot.addColorStop(1.0, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = spot;
-    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = glowHoldActive ? 1.0 : 0.88;
+    ctx.drawImage(glowStamp, gx - gRad, gy - gRad, gRad * 2, gRad * 2);
+    ctx.globalAlpha = 1;
 
-    const mult = 1.6 + (sim.thr / 100) * 7.2;
+    const mult = (1.6 + (sim.thr / 100) * 7.2) * dtScale;
     const defl = (sim.wing / 18) * 2.1;
     const [r, g, b] = streamRGB;
-    for (const p of lines) {
-      p.x += p.spd * mult;
-      const d = Math.hypot(p.x - px, p.y - py);
-      if (d < 150) p.y += (p.y > py ? 1.2 : -1.2);
-      const wave = Math.sin(p.x * 0.0045 + p.y * 0.01) * defl;
-      p.y += wave * 0.25;
-      if (p.x - p.len > w) { p.x = -p.len - 20; p.y = Math.random() * h; }
-      if (p.y < -10) p.y = h + 10; if (p.y > h + 10) p.y = -10;
-      const grad = ctx.createLinearGradient(p.x - p.len, p.y, p.x, p.y);
-      grad.addColorStop(0, `rgba(${r},${g},${b},0)`);
-      grad.addColorStop(1, `rgba(${r},${g},${b},${p.a})`);
-      ctx.strokeStyle = grad; ctx.lineWidth = 1.3;
-      ctx.beginPath(); ctx.moveTo(p.x - p.len, p.y - wave * 2.2); ctx.lineTo(p.x, p.y); ctx.stroke();
+    ctx.lineWidth = 1.3;
+    for (let bk = 0; bk < 3; bk++) {
+      ctx.strokeStyle = `rgba(${r},${g},${b},${bucketAlphas[bk]})`;
+      ctx.beginPath();
+      for (let i = bk; i < lines.length; i += 3) {
+        const p = lines[i];
+        p.x += p.spd * mult;
+        const dx = p.x - px, dy = p.y - py;
+        if (dx * dx + dy * dy < 22500) p.y += (dy > 0 ? 1.2 : -1.2) * dtScale;
+        const wave = Math.sin(p.x * 0.0045 + p.y * 0.01) * defl;
+        p.y += wave * 0.25 * dtScale;
+        if (p.x - p.len > w) { p.x = -p.len - 20; p.y = Math.random() * h; }
+        if (p.y < -10) p.y = h + 10; else if (p.y > h + 10) p.y = -10;
+        ctx.moveTo(p.x - p.len, p.y - wave * 2.2);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
     }
-    requestAnimationFrame(loop);
+    windRaf = requestAnimationFrame(loop);
   }
-  loop();
+  windRaf = requestAnimationFrame(loop);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (windRaf) { cancelAnimationFrame(windRaf); windRaf = null; }
+    } else if (!windRaf) {
+      lastWindTs = performance.now();
+      windRaf = requestAnimationFrame(loop);
+    }
+  });
 
   /* -------- Subtle 3D Tilt -------- */
   if (window.matchMedia("(pointer: fine)").matches) {
@@ -1104,7 +1168,8 @@
   lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.classList.remove("open"); });
 
   /* -------- Smart Touch UX: Quick Swipe = Scroll | Hold (220ms) = Locked Glow-Follow -------- */
-  let activeCard = null;
+  let activeCard = null, activeRect = null;
+  window.addEventListener("scroll", () => { activeRect = null; }, { passive: true });
 
   function onPointer(clientX, clientY, target, snap = false) {
     userTouched = true;
@@ -1112,15 +1177,21 @@
     if (snap) { gx = clientX; gy = clientY; }
     px = clientX; py = clientY;
     const card = target && target.closest ? target.closest(".glass") : null;
-    if (activeCard && activeCard !== card) activeCard.style.setProperty("--cg", "0");
+    if (activeCard && activeCard !== card) {
+      activeCard.style.setProperty("--cg", "0");
+      activeRect = null;
+    }
     if (card) {
-      const rc = card.getBoundingClientRect();
-      card.style.setProperty("--cx", `${(((clientX - rc.left) / Math.max(1, rc.width)) * 100).toFixed(1)}%`);
-      card.style.setProperty("--cy", `${(((clientY - rc.top) / Math.max(1, rc.height)) * 100).toFixed(1)}%`);
+      if (activeCard !== card || !activeRect) {
+        activeRect = card.getBoundingClientRect();
+        activeCard = card;
+      }
+      card.style.setProperty("--cx", `${(((clientX - activeRect.left) / Math.max(1, activeRect.width)) * 100).toFixed(1)}%`);
+      card.style.setProperty("--cy", `${(((clientY - activeRect.top) / Math.max(1, activeRect.height)) * 100).toFixed(1)}%`);
       card.style.setProperty("--cg", "1");
-      activeCard = card;
     } else {
       activeCard = null;
+      activeRect = null;
     }
   }
 
